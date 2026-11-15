@@ -1,0 +1,57 @@
+# Data (không commit ảnh)
+data/raw/
+data/processed/
+data/train/
+data/val/
+data/test/
+*.jpg
+*.jpeg
+*.png
+*.JPG
+*.JPEG
+!docs/**/*.png
+!results/figures/**/*.png
+
+# Models weights (file lớn)
+models/**/*.h5
+models/**/*.keras
+models/**/*.pkl
+models/**/*.joblib
+models/**/*.pt
+models/**/*.pth
+*.weights
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+.env
+*.egg-info/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Kaggle / Colab
+kaggle.json
+*.log
+
+# Results tạm
+results/temp/
+*.csv.bak

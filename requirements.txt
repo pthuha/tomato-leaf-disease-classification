@@ -1,0 +1,23 @@
+# Core
+numpy>=1.23
+pandas>=1.5
+matplotlib>=3.6
+seaborn>=0.12
+scikit-learn>=1.2
+scikit-image>=0.20
+Pillow>=9.0
+tqdm>=4.64
+
+# Deep Learning
+tensorflow>=2.12
+# hoặc pytorch nếu nhóm muốn dùng PyTorch
+# torch
+# torchvision
+
+# Demo
+gradio>=3.40
+# streamlit>=1.25
+
+# Utils
+opencv-python-headless>=4.7
+joblib>=1.2
