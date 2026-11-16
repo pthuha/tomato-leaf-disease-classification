@@ -11,11 +11,11 @@
 
 Xây dựng hệ thống phân loại bệnh trên lá cây cà chua dựa trên ảnh số, sử dụng và so sánh **3 phương pháp**:
 
-| STT | Phương pháp              | Loại                | Mô tả ngắn                                      |
-|-----|--------------------------|---------------------|-------------------------------------------------|
-| 1   | **HOG + KNN**            | Truyền thống        | Trích xuất đặc trưng HOG + phân loại K-Nearest Neighbors |
-| 2   | **Custom CNN**           | Deep Learning       | Mạng CNN tự xây dựng từ đầu                     |
-| 3   | **VGG16 Transfer Learning** | Deep Learning    | Sử dụng VGG16 pretrained + fine-tune            |
+| STT | Phương pháp              | Loại                | Mô tả ngắn                                         |
+|-----|--------------------------|---------------------|----------------------------------------------------|
+| 1   | **HSV Histogram + KNN**  | Truyền thống        | Trích xuất đặc trưng HSV histogram + phân loại KNN |
+| 2   | **Custom CNN**           | Deep Learning       | Mạng CNN tự xây dựng từ đầu                        |
+| 3   | **VGG16 Transfer Learning** | Deep Learning    | Sử dụng VGG16 pretrained + fine-tune               |
 
 **Dataset:** PlantVillage (Tomato) – 10 lớp bệnh/sức khỏe.
 
@@ -34,8 +34,8 @@ tomato-leaf-disease-classification/
 │   └── README.md
 │
 ├── notebooks/                  # Các notebook chính (Kaggle / local)
-│   ├── 01_data_exploration.ipynb
-│   ├── 02_hog_knn.ipynb
+│   ├── 01_data_split.ipynb
+│   ├── 02_hsv_knn.ipynb
 │   ├── 03_custom_cnn.ipynb
 │   ├── 04_vgg16_transfer.ipynb
 │   └── 05_comparison_and_demo.ipynb
@@ -102,7 +102,7 @@ pip install -r requirements.txt
 
 | Tuần | Nội dung chính                          | Người phụ trách chính |
 |------|-----------------------------------------|-----------------------|
-| 1    | Chuẩn bị data + HOG + KNN               | TV1                   |
+| 1    | Chuẩn bị data + HSV + KNN               | TV1                   |
 | 2    | Custom CNN + VGG16                      | TV2                   |
 | 3    | So sánh + Phân tích + Demo              | TV3 (+ cả nhóm)       |
 | 4    | Báo cáo + Slide + Rehearsal             | TV3 (+ cả nhóm)       |
