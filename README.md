@@ -98,15 +98,6 @@ pip install -r requirements.txt
 
 ---
 
-## 4. Các bước thực hiện (tóm tắt)
-
-| Tuần | Nội dung chính                          | Người phụ trách chính |
-|------|-----------------------------------------|-----------------------|
-| 1    | Chuẩn bị data + HSV + KNN               | TV1                   |
-| 2    | Custom CNN + VGG16                      | TV2                   |
-| 3    | So sánh + Phân tích + Demo              | TV3 (+ cả nhóm)       |
-| 4    | Báo cáo + Slide + Rehearsal             | TV3 (+ cả nhóm)       |
-
 Chi tiết phân công xem file `PhanCong_CongViec_DoAn_TomatoLeaf.xlsx`.
 
 ---
