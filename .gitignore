@@ -1,57 +1,31 @@
-# Data (không commit ảnh)
-data/raw/
-data/processed/
-data/train/
-data/val/
-data/test/
+# Dataset & split images
+data/
+tomato_split/
 *.jpg
 *.jpeg
 *.png
 *.JPG
 *.JPEG
-!docs/**/*.png
-!results/figures/**/*.png
+!results/**/*.png
 
-# Models weights (file lớn)
-models/**/*.h5
-models/**/*.keras
-models/**/*.pkl
-models/**/*.joblib
-models/**/*.pt
-models/**/*.pth
-*.weights
+# Trained weights
+models/
+*.keras
+*.h5
+*.joblib
+*.pkl
 
-# Python
+# Python / Jupyter / IDE / OS
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
+.venv/
 venv/
-env/
-.env
-*.egg-info/
-dist/
-build/
-
-# Jupyter
 .ipynb_checkpoints/
-*/.ipynb_checkpoints/
-
-# IDE
 .vscode/
 .idea/
-*.swp
-*.swo
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Kaggle / Colab
+# Kaggle / archives
 kaggle.json
-*.log
-
-# Results tạm
-results/temp/
-*.csv.bak
+*.zip
