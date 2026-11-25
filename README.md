@@ -6,11 +6,11 @@
 
 ## 1. Ba mô hình so sánh
 
-| STT | Mô hình | Loại | Đầu vào & Đặc trưng | Script |
-|---|---|---|---|---|
-| 1 | **HSV + HOG + KNN** | Học máy truyền thống | Ảnh `128x128`: HSV 3D histogram (512d) + HOG (1764d) + `StandardScaler` + KNN | `train_classical.py` |
-| 2 | **Custom CNN** | Deep Learning (từ đầu) | Ảnh `128x128` chuẩn hóa `[0, 1]`, 3 block Conv-BN-ReLU-Pool + GAP | `train_cnn.py --model custom_cnn` |
-| 3 | **VGG16 Transfer Learning** | Deep Learning (Pretrained) | Ảnh `224x224` (`vgg16.preprocess_input`), đóng băng backbone → fine-tune `block5` | `train_cnn.py --model vgg16` |
+| STT | Mô hình | Loại | Đầu vào & Đặc trưng | Script | Phụ trách |
+|---|---|---|---|---|---|
+| 1 | **HSV + HOG + KNN** | Học máy truyền thống | Ảnh `128x128`: HSV 3D histogram (512d) + HOG (1764d) + `StandardScaler` + KNN | `train_classical.py` | TV1 |
+| 2 | **Custom CNN** | Deep Learning (từ đầu) | Ảnh `128x128` chuẩn hóa `[0, 1]`, 3 block Conv-BN-ReLU-Pool + GAP | `train_cnn.py --model custom_cnn` | TV2 |
+| 3 | **VGG16 Transfer Learning** | Deep Learning (Pretrained) | Ảnh `224x224` (`vgg16.preprocess_input`), đóng băng backbone → fine-tune `block5` | `train_cnn.py --model vgg16` | TV3 |
 
 ---
 
@@ -30,14 +30,14 @@ tomato-leaf-disease-classification/
 
 ---
 
-## 3. Kế hoạch thực hiện 4 tuần (gợi ý nhóm 3 thành viên)
+## 3. Kế hoạch thực hiện 4 tuần (nhóm 3 thành viên)
 
-| Tuần | Mục tiêu chính | Đầu ra (Deliverables) | Phân công gợi ý |
+| Tuần | Mục tiêu chính | Đầu ra (Deliverables) | Phụ trách |
 |---|---|---|---|
-| **Tuần 1** | Chốt dataset PlantVillage (10 lớp Tomato), chia `70/15/15`, thống kê phân bố lớp | `split_summary.csv`, biểu đồ phân bố dữ liệu | TV1 |
-| **Tuần 2** | Cài đặt & chạy Model 1 (**HSV+HOG + KNN**), tinh chỉnh `k` trên tập `val` | `hsv_hog_knn_metrics.json`, `hsv_hog_knn_cm.png` | TV1 |
-| **Tuần 3** | Huấn luyện Model 2 (**Custom CNN**) và Model 3 (**VGG16 Transfer Learning**) trên Kaggle/Colab GPU | `custom_cnn_*`, `vgg16_*` (`metrics.json`, `cm.png`, `history.png`) | TV2 |
-| **Tuần 4** | Tổng hợp bảng so sánh 3 mô hình (`comparison.csv`), phân tích lỗi sai & viết báo cáo / làm slide | `comparison.csv`, `comparison.png`, Báo cáo & Slide | TV3 + cả nhóm |
+| **Tuần 1** | Chốt dataset PlantVillage (10 lớp Tomato), chia `70/15/15`, thống kê phân bố lớp | `split_summary.csv`, biểu đồ phân bố dữ liệu | Cả nhóm |
+| **Tuần 2** | Huấn luyện bản đầu 3 model song song (`TV1`: HSV+HOG+KNN, `TV2`: Custom CNN, `TV3`: VGG16) | Log train & checkpoint ban đầu của cả 3 model | TV1 / TV2 / TV3 |
+| **Tuần 3** | Tinh chỉnh tham số (`k`, hyperparameter, fine-tune `block5`) và xuất kết quả từng model | `*_metrics.json`, `*_report.txt`, `*_cm.png`, `*_history.png` trong `results/` | TV1 / TV2 / TV3 |
+| **Tuần 4** | Tổng hợp so sánh (`evaluate.py`), phân tích lỗi sai, hoàn thiện báo cáo & slide | `comparison.csv`, `comparison.png`, Báo cáo & Slide | Cả nhóm |
 
 ---
 
