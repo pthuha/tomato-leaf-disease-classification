@@ -49,6 +49,7 @@ def split_dataset(
     train_ratio: float = 0.70,
     val_ratio: float = 0.15,
     seed: int = 42,
+    overwrite: bool = False,
 ) -> list[dict]:
     """Chia ảnh từng lớp Tomato thành train/val/test và ghi split_summary.csv."""
     if not (0 < train_ratio < 1 and 0 < val_ratio < 1 and train_ratio + val_ratio < 1):
@@ -68,6 +69,15 @@ def split_dataset(
         )
 
     classes = find_tomato_classes(source_path)
+    existing = [output_path / s for s in ("train", "val", "test") if (output_path / s).exists()]
+    if existing:
+        if not overwrite:
+            raise FileExistsError(
+                f"Thư mục đầu ra đã có dữ liệu split: {output_path}. Dùng --overwrite để ghi đè."
+            )
+        for split_dir in existing:
+            shutil.rmtree(split_dir)
+
     rng = random.Random(seed)
     output_path.mkdir(parents=True, exist_ok=True)
     summary: list[dict] = []
@@ -136,6 +146,11 @@ def main() -> None:
     parser.add_argument("--train-ratio", type=float, default=0.70)
     parser.add_argument("--val-ratio", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Xóa train/val/test cũ trong --output trước khi chia lại.",
+    )
     args = parser.parse_args()
 
     source_dir = args.source if args.source is not None else detect_source_dir()
@@ -145,6 +160,7 @@ def main() -> None:
         train_ratio=args.train_ratio,
         val_ratio=args.val_ratio,
         seed=args.seed,
+        overwrite=args.overwrite,
     )
 
     print(f"Đã chia dữ liệu từ {source_dir} -> {args.output}")

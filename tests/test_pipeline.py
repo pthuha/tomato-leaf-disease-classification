@@ -86,6 +86,29 @@ class TestCorePipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 split_data.split_dataset(src, Path(tmp) / "out")
 
+    def test_split_data_refuses_dirty_output_unless_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "raw"
+            cls_dir = src / "Tomato___healthy"
+            cls_dir.mkdir(parents=True)
+            for i in range(20):
+                (cls_dir / f"img_{i:02d}.jpg").write_bytes(b"fake")
+
+            out = tmp_path / "out"
+            split_data.split_dataset(src, out, seed=42)
+            with self.assertRaises(FileExistsError):
+                split_data.split_dataset(src, out, seed=7)
+
+            split_data.split_dataset(src, out, seed=7, overwrite=True)
+            f_train = {p.name for p in (out / "train" / "Tomato___healthy").iterdir()}
+            f_val = {p.name for p in (out / "val" / "Tomato___healthy").iterdir()}
+            f_test = {p.name for p in (out / "test" / "Tomato___healthy").iterdir()}
+            self.assertTrue(f_train.isdisjoint(f_val))
+            self.assertTrue(f_train.isdisjoint(f_test))
+            self.assertTrue(f_val.isdisjoint(f_test))
+            self.assertEqual(len(f_train | f_val | f_test), 20)
+
     def test_compare_models_outputs_sorted_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
             res_dir = Path(tmp)
@@ -132,6 +155,10 @@ class TestMLSmoke(unittest.TestCase):
         self.assertAlmostEqual(metrics["accuracy"], 0.75)
         self.assertEqual(cm.shape, (2, 2))
         self.assertIn("A", report)
+
+        _, report_missing, cm_missing = evaluate.compute_metrics([0, 1], [0, 0], ["A", "B", "C"])
+        self.assertEqual(cm_missing.shape, (3, 3))
+        self.assertIn("C", report_missing)
 
         with tempfile.TemporaryDirectory() as tmp:
             img_path = Path(tmp) / "leaf.jpg"

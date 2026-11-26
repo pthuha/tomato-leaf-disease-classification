@@ -26,12 +26,13 @@ def compute_metrics(y_true, y_pred, class_names=None):
         precision_recall_fscore_support,
     )
 
+    labels = list(range(len(class_names))) if class_names is not None else None
     acc = accuracy_score(y_true, y_pred)
     p_macro, r_macro, f1_macro, _ = precision_recall_fscore_support(
-        y_true, y_pred, average="macro", zero_division=0
+        y_true, y_pred, labels=labels, average="macro", zero_division=0
     )
     _, _, f1_weighted, _ = precision_recall_fscore_support(
-        y_true, y_pred, average="weighted", zero_division=0
+        y_true, y_pred, labels=labels, average="weighted", zero_division=0
     )
 
     metrics = {
@@ -42,9 +43,9 @@ def compute_metrics(y_true, y_pred, class_names=None):
         "f1_weighted": float(f1_weighted),
     }
     report = classification_report(
-        y_true, y_pred, target_names=class_names, zero_division=0
+        y_true, y_pred, labels=labels, target_names=class_names, zero_division=0
     )
-    cm = confusion_matrix(y_true, y_pred)
+    cm = confusion_matrix(y_true, y_pred, labels=labels)
     return metrics, report, cm
 
 

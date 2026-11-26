@@ -1,6 +1,7 @@
 """Model 2 (Custom CNN) & Model 3 (VGG16 Transfer Learning) với TensorFlow/Keras."""
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -195,38 +196,54 @@ def main() -> None:
         )
         cb_s1 = [
             EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True),
+            ReduceLROnPlateau(
+                monitor="val_loss", factor=0.5, patience=2, min_lr=1e-6
+            ),
             ModelCheckpoint(model_path, monitor="val_loss", save_best_only=True),
         ]
         print("=== Stage 1: Huấn luyện head (đóng băng VGG16 backbone) ===")
         h1 = model.fit(train_ds, validation_data=val_ds, epochs=epochs, callbacks=cb_s1)
         best_s1_val_loss = min(h1.history["val_loss"])
 
-        print("=== Stage 2: Fine-tune block5 VGG16 ===")
-        unfreeze_block5(base_model)
-        model.compile(
-            optimizer=Adam(1e-5),
-            loss="sparse_categorical_crossentropy",
-            metrics=["accuracy"],
-        )
-        cb_s2 = [
-            EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True),
-            ModelCheckpoint(
-                model_path,
-                monitor="val_loss",
-                save_best_only=True,
-                initial_value_threshold=best_s1_val_loss,
-            ),
-        ]
-        h2 = model.fit(
-            train_ds,
-            validation_data=val_ds,
-            epochs=args.finetune_epochs,
-            callbacks=cb_s2,
-        )
-        history_dict = merge_histories(h1, h2)
+        if args.finetune_epochs > 0:
+            print("=== Stage 2: Fine-tune block5 VGG16 ===")
+            # Keras 2.15 EarlyStopping only restores weights when it stops early; reload best Stage 1 checkpoint.
+            best_s1 = tf.keras.models.load_model(model_path)
+            model.set_weights(best_s1.get_weights())
+            del best_s1
+            unfreeze_block5(base_model)
+            model.compile(
+                optimizer=Adam(1e-5),
+                loss="sparse_categorical_crossentropy",
+                metrics=["accuracy"],
+            )
+            cb_s2 = [
+                EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True),
+                ReduceLROnPlateau(
+                    monitor="val_loss", factor=0.5, patience=2, min_lr=1e-7
+                ),
+                ModelCheckpoint(
+                    model_path,
+                    monitor="val_loss",
+                    save_best_only=True,
+                    initial_value_threshold=best_s1_val_loss,
+                ),
+            ]
+            h2 = model.fit(
+                train_ds,
+                validation_data=val_ds,
+                epochs=args.finetune_epochs,
+                callbacks=cb_s2,
+            )
+            history_dict = merge_histories(h1, h2)
+        else:
+            history_dict = h1.history
 
     train_seconds = time.perf_counter() - t0
     best_model = tf.keras.models.load_model(model_path)
+    (args.models_dir / f"{args.model}_classes.json").write_text(
+        json.dumps(class_names, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
     t1 = time.perf_counter()
     probs = best_model.predict(test_ds, verbose=0)
