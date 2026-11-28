@@ -33,6 +33,15 @@ class TestCorePipeline(unittest.TestCase):
         ):
             py_compile.compile(str(ROOT / fname), doraise=True)
 
+    def test_split_notebook_valid_json_and_syntax(self):
+        nb_path = ROOT / "notebooks" / "split_data.ipynb"
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+        self.assertGreaterEqual(len(code_cells), 3)
+        for i, cell in enumerate(code_cells):
+            compile("".join(cell["source"]), f"{nb_path.name}#cell{i}", "exec")
+
     def test_split_data_deterministic_ratios_and_filter(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
