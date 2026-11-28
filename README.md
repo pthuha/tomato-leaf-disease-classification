@@ -71,7 +71,16 @@ Kết quả được lưu trong `results/`: `*_metrics.json`, `*_report.txt`, `*
 
 ---
 
-## 5. Lưu ý quan trọng về Dataset & Data Leakage
+## 5. Dataset & Data Leakage
 
-- **Khuyến nghị dùng bản gốc:** `abdallahalidev/plantvillage-dataset` (thư mục `color/`) rồi chạy `split_data.py` để chia `70% / 15% / 15%`.
-- **Cảnh báo rò rỉ dữ liệu (Data Leakage):** Nếu dùng `vipoooool/new-plant-diseases-dataset` (`New Plant Diseases Dataset(Augmented)/train`), thư mục `train` đã được augment sẵn từ ảnh gốc. Việc tự chia ngẫu nhiên từ thư mục đó sẽ khiến các biến thể xoay/lật của **cùng một lá** xuất hiện ở cả `train` và `test`, làm độ chính xác test bị ảo.
+Dataset được sử dụng trong project được lưu trữ trên Kaggle.
+
+👉 Download Tomato Split Dataset trên Kaggle: https://www.kaggle.com/datasets/thuhahaha/tomato-dataset/data
+
+Dataset được chia thành 3 tập:
+
+- Train: 70%
+- Validation: 15%
+- Test: 15%
+
+Random seed: 42
