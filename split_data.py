@@ -98,6 +98,8 @@ def split_dataset(
             "val": images[n_train : n_train + n_val],
             "test": images[n_train + n_val :],
         }
+        if n == 0 or any(len(v) == 0 for v in splits.values()):
+            raise ValueError(f"Lớp '{cls}' không đủ ảnh để chia (tổng={n}).")
 
         # shortcut: copies image files into output_dir (~300MB on PlantVillage); switch to CSV manifest if dataset grows much larger
         for split_name, files in splits.items():

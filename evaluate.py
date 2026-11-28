@@ -62,7 +62,6 @@ def save_eval_outputs(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import seaborn as sns
 
     out_dir = Path(results_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -77,20 +76,26 @@ def save_eval_outputs(
 
     short_names = [c.replace("Tomato___", "") for c in class_names]
     fig, ax = plt.subplots(figsize=(10, 8))
-    sns.heatmap(
-        cm,
-        annot=True,
-        fmt="d",
-        cmap="Blues",
-        xticklabels=short_names,
-        yticklabels=short_names,
-        ax=ax,
-    )
+    im = ax.imshow(cm, interpolation="nearest", cmap="Blues")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    thresh = cm.max() / 2.0 if cm.size else 0.0
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            ax.text(
+                j,
+                i,
+                f"{cm[i, j]:d}",
+                ha="center",
+                va="center",
+                color="white" if cm[i, j] > thresh else "black",
+            )
+    ax.set_xticks(range(len(short_names)))
+    ax.set_xticklabels(short_names, rotation=45, ha="right")
+    ax.set_yticks(range(len(short_names)))
+    ax.set_yticklabels(short_names)
     ax.set_title(f"Confusion Matrix - {model_name}")
     ax.set_ylabel("True label")
     ax.set_xlabel("Predicted label")
-    plt.xticks(rotation=45, ha="right")
-    plt.yticks(rotation=0)
     fig.tight_layout()
     fig.savefig(out_dir / f"{model_name}_cm.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
@@ -191,8 +196,8 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         fig.tight_layout()
         fig.savefig(out_dir / "comparison.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
-    except ImportError:
-        pass
+    except ImportError as exc:
+        print(f"[WARNING] Không vẽ được comparison.png do thiếu thư viện: {exc}")
 
     return rows
 

@@ -11,7 +11,7 @@ from skimage import color
 from skimage.feature import hog
 from sklearn.metrics import f1_score
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 
@@ -92,7 +92,9 @@ def load_split_paths(
 
 def extract_dataset(paths: list[Path], desc: str) -> np.ndarray:
     """Trích xuất đặc trưng HSV+HOG cho danh sách ảnh."""
-    feats = [extract_hsv_hog(p) for p in tqdm(paths, desc=desc)]
+    feats = joblib.Parallel(n_jobs=-1)(
+        joblib.delayed(extract_hsv_hog)(p) for p in tqdm(paths, desc=desc)
+    )
     return np.vstack(feats)
 
 
@@ -113,27 +115,29 @@ def main() -> None:
     X_train = extract_dataset(train_paths, desc="Train HSV+HOG")
     X_val = extract_dataset(val_paths, desc="Val HSV+HOG")
 
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+    X_val_scaled = scaler.transform(X_val)
+
     best_k = args.k_values[0]
     best_val_f1 = -1.0
-    best_pipe = None
+    best_knn = None
 
     # shortcut: no PCA before KNN to keep the classical pipeline easy to explain; add PCA(0.95) if inference becomes too slow on larger datasets
     for k in args.k_values:
-        pipe = make_pipeline(
-            StandardScaler(),
-            KNeighborsClassifier(n_neighbors=k, weights="distance", n_jobs=-1),
-        )
-        pipe.fit(X_train, y_train)
-        val_pred = pipe.predict(X_val)
+        knn = KNeighborsClassifier(n_neighbors=k, weights="distance", n_jobs=-1)
+        knn.fit(X_train_scaled, y_train)
+        val_pred = knn.predict(X_val_scaled)
         val_f1 = f1_score(y_val, val_pred, average="macro", zero_division=0)
         print(f"k={k}: val F1-macro={val_f1:.4f}")
         if val_f1 > best_val_f1:
             best_val_f1 = val_f1
             best_k = k
-            best_pipe = pipe
+            best_knn = knn
 
     train_seconds = time.perf_counter() - t0
-    assert best_pipe is not None
+    assert best_knn is not None
+    best_pipe = Pipeline([("scaler", scaler), ("knn", best_knn)])
 
     t1 = time.perf_counter()
     X_test = extract_dataset(test_paths, desc="Test HSV+HOG")

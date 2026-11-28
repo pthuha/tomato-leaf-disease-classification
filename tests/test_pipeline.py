@@ -95,6 +95,11 @@ class TestCorePipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 split_data.split_dataset(src, Path(tmp) / "out")
 
+            empty_tomato = Path(tmp) / "empty_tomato"
+            (empty_tomato / "Tomato___healthy").mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                split_data.split_dataset(empty_tomato, Path(tmp) / "out")
+
     def test_split_data_refuses_dirty_output_unless_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -194,6 +199,47 @@ class TestMLSmoke(unittest.TestCase):
         trainable_names = [l.name for l in base.layers if l.trainable]
         self.assertTrue(len(trainable_names) > 0)
         self.assertTrue(all(name.startswith("block5") for name in trainable_names))
+
+    @unittest.skipUnless(HAS_TF, "Thiếu TensorFlow")
+    def test_vgg16_two_stage_and_make_datasets(self):
+        from PIL import Image
+        import tensorflow as tf
+        import train_cnn
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "split"
+            for split_name in ("train", "val", "test"):
+                for idx, cls in enumerate(("Tomato___A", "Tomato___B")):
+                    cls_dir = data_dir / split_name / cls
+                    cls_dir.mkdir(parents=True)
+                    for i in range(2):
+                        Image.new("RGB", (32, 32), color=(idx * 100, 50, 50)).save(
+                            cls_dir / f"{i}.jpg"
+                        )
+
+            class_names, train_ds, val_ds, _, y_test = train_cnn.make_datasets(
+                data_dir=data_dir,
+                img_size=(32, 32),
+                batch_size=2,
+                seed=42,
+                preprocess_fn=lambda x: tf.cast(x, tf.float32) / 255.0,
+            )
+            self.assertEqual(class_names, ["Tomato___A", "Tomato___B"])
+            self.assertEqual(y_test.tolist(), [0, 0, 1, 1])
+
+            vgg, base = train_cnn.build_vgg16(2, input_shape=(32, 32, 3), weights=None)
+            model_path = Path(tmp) / "vgg16.keras"
+            hist = train_cnn.train_vgg16_two_stage(
+                model=vgg,
+                base_model=base,
+                train_ds=train_ds,
+                val_ds=val_ds,
+                model_path=model_path,
+                epochs=1,
+                finetune_epochs=1,
+            )
+            self.assertTrue(model_path.is_file())
+            self.assertEqual(len(hist["val_loss"]), 2)
 
 
 if __name__ == "__main__":

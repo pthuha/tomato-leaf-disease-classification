@@ -51,17 +51,17 @@ git clone <url-repo-cua-nhom>
 cd tomato-leaf-disease-classification
 pip install -r requirements.txt
 
-# 2. Chia dữ liệu (tự dò đường dẫn PlantVillage trên Kaggle hoặc truyền --source)
-python split_data.py --source /kaggle/input/plantvillage-dataset/color --output /kaggle/working/tomato_split
+# 2. (Tùy chọn) Nếu tự chia lại từ bộ gốc thay vì dùng dataset đã chia sẵn ở Mục 5:
+# python split_data.py --source /kaggle/input/plantvillage-dataset/color --output /kaggle/working/tomato_split
 
-# 3. Huấn luyện Model 1: HSV + HOG + KNN
-python train_classical.py --data-dir /kaggle/working/tomato_split
+# 3. Huấn luyện Model 1: HSV + HOG + KNN (trỏ --data-dir tới dataset chung trên Kaggle)
+python train_classical.py --data-dir /kaggle/input/tomato-dataset
 
 # 4. Huấn luyện Model 2: Custom CNN
-python train_cnn.py --model custom_cnn --data-dir /kaggle/working/tomato_split --epochs 20
+python train_cnn.py --model custom_cnn --data-dir /kaggle/input/tomato-dataset --epochs 20
 
 # 5. Huấn luyện Model 3: VGG16 Transfer Learning (Stage 1 + Fine-tune block5)
-python train_cnn.py --model vgg16 --data-dir /kaggle/working/tomato_split --epochs 10 --finetune-epochs 10
+python train_cnn.py --model vgg16 --data-dir /kaggle/input/tomato-dataset --epochs 10 --finetune-epochs 10
 
 # 6. Tổng hợp bảng & biểu đồ so sánh 3 mô hình trong thư mục results/
 python evaluate.py --results-dir results
@@ -73,14 +73,14 @@ Kết quả được lưu trong `results/`: `*_metrics.json`, `*_report.txt`, `*
 
 ## 5. Dataset & Data Leakage
 
-Dataset được sử dụng trong project được lưu trữ trên Kaggle.
+Dataset được sử dụng trong project được lưu trữ trên Kaggle:
 
 👉 Download Tomato Split Dataset trên Kaggle: https://www.kaggle.com/datasets/thuhahaha/tomato-dataset/data
 
-Dataset được chia thành 3 tập:
+Dataset được chia từ bản gốc `abdallahalidev/plantvillage-dataset` (`color/`) thành 3 tập với `seed=42`:
 
 - Train: 70%
 - Validation: 15%
 - Test: 15%
 
-Random seed: 42
+- **Cảnh báo rò rỉ dữ liệu (Data Leakage):** Không tự chia ngẫu nhiên từ `vipoooool/new-plant-diseases-dataset` (`New Plant Diseases Dataset(Augmented)/train`) vì các biến thể xoay/lật của cùng một lá sẽ rơi vào cả `train` và `test`, làm độ chính xác test bị ảo.

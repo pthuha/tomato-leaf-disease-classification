@@ -133,6 +133,74 @@ def merge_histories(h1, h2) -> dict[str, list[float]]:
     return {k: list(h1.history.get(k, [])) + list(h2.history.get(k, [])) for k in keys}
 
 
+def make_callbacks(
+    model_path: Path,
+    patience: int,
+    min_lr: float,
+    initial_value_threshold: float | None = None,
+) -> list:
+    """Tạo bộ callback chuẩn (EarlyStopping, ReduceLROnPlateau, ModelCheckpoint)."""
+    ckpt_kwargs = {"monitor": "val_loss", "save_best_only": True}
+    if initial_value_threshold is not None:
+        ckpt_kwargs["initial_value_threshold"] = initial_value_threshold
+    return [
+        EarlyStopping(monitor="val_loss", patience=patience, restore_best_weights=True),
+        ReduceLROnPlateau(monitor="val_loss", factor=0.5, patience=2, min_lr=min_lr),
+        ModelCheckpoint(model_path, **ckpt_kwargs),
+    ]
+
+
+def train_vgg16_two_stage(
+    model: tf.keras.Model,
+    base_model: tf.keras.Model,
+    train_ds,
+    val_ds,
+    model_path: Path,
+    epochs: int,
+    finetune_epochs: int,
+) -> dict[str, list[float]]:
+    """Huấn luyện VGG16 theo 2 giai đoạn: đóng băng backbone rồi fine-tune block5."""
+    model.compile(
+        optimizer=Adam(1e-3),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
+    print("=== Stage 1: Huấn luyện head (đóng băng VGG16 backbone) ===")
+    h1 = model.fit(
+        train_ds,
+        validation_data=val_ds,
+        epochs=epochs,
+        callbacks=make_callbacks(model_path, patience=4, min_lr=1e-6),
+    )
+    if finetune_epochs <= 0:
+        return h1.history
+
+    best_s1_val_loss = min(h1.history["val_loss"])
+    print("=== Stage 2: Fine-tune block5 VGG16 ===")
+    # Keras 2.15 EarlyStopping only restores weights when it stops early; reload best Stage 1 checkpoint.
+    best_s1 = tf.keras.models.load_model(model_path, compile=False)
+    model.set_weights(best_s1.get_weights())
+    del best_s1
+    unfreeze_block5(base_model)
+    model.compile(
+        optimizer=Adam(1e-5),
+        loss="sparse_categorical_crossentropy",
+        metrics=["accuracy"],
+    )
+    h2 = model.fit(
+        train_ds,
+        validation_data=val_ds,
+        epochs=finetune_epochs,
+        callbacks=make_callbacks(
+            model_path,
+            patience=4,
+            min_lr=1e-7,
+            initial_value_threshold=best_s1_val_loss,
+        ),
+    )
+    return merge_histories(h1, h2)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Huấn luyện Custom CNN hoặc VGG16 Transfer Learning."
@@ -160,6 +228,11 @@ def main() -> None:
         preprocess_fn = lambda x: vgg16.preprocess_input(tf.cast(x, tf.float32))
         epochs = args.epochs if args.epochs is not None else 10
 
+    if epochs < 1:
+        raise ValueError("--epochs phải >= 1.")
+    if args.finetune_epochs < 0:
+        raise ValueError("--finetune-epochs phải >= 0.")
+
     class_names, train_ds, val_ds, test_ds, y_test = make_datasets(
         data_dir=args.data_dir,
         img_size=img_size,
@@ -176,71 +249,27 @@ def main() -> None:
             loss="sparse_categorical_crossentropy",
             metrics=["accuracy"],
         )
-        callbacks = [
-            EarlyStopping(monitor="val_loss", patience=5, restore_best_weights=True),
-            ReduceLROnPlateau(
-                monitor="val_loss", factor=0.5, patience=2, min_lr=1e-6
-            ),
-            ModelCheckpoint(model_path, monitor="val_loss", save_best_only=True),
-        ]
         hist = model.fit(
-            train_ds, validation_data=val_ds, epochs=epochs, callbacks=callbacks
+            train_ds,
+            validation_data=val_ds,
+            epochs=epochs,
+            callbacks=make_callbacks(model_path, patience=5, min_lr=1e-6),
         )
         history_dict = hist.history
     else:
         model, base_model = build_vgg16(len(class_names), input_shape=(*img_size, 3))
-        model.compile(
-            optimizer=Adam(1e-3),
-            loss="sparse_categorical_crossentropy",
-            metrics=["accuracy"],
+        history_dict = train_vgg16_two_stage(
+            model=model,
+            base_model=base_model,
+            train_ds=train_ds,
+            val_ds=val_ds,
+            model_path=model_path,
+            epochs=epochs,
+            finetune_epochs=args.finetune_epochs,
         )
-        cb_s1 = [
-            EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True),
-            ReduceLROnPlateau(
-                monitor="val_loss", factor=0.5, patience=2, min_lr=1e-6
-            ),
-            ModelCheckpoint(model_path, monitor="val_loss", save_best_only=True),
-        ]
-        print("=== Stage 1: Huấn luyện head (đóng băng VGG16 backbone) ===")
-        h1 = model.fit(train_ds, validation_data=val_ds, epochs=epochs, callbacks=cb_s1)
-        best_s1_val_loss = min(h1.history["val_loss"])
-
-        if args.finetune_epochs > 0:
-            print("=== Stage 2: Fine-tune block5 VGG16 ===")
-            # Keras 2.15 EarlyStopping only restores weights when it stops early; reload best Stage 1 checkpoint.
-            best_s1 = tf.keras.models.load_model(model_path)
-            model.set_weights(best_s1.get_weights())
-            del best_s1
-            unfreeze_block5(base_model)
-            model.compile(
-                optimizer=Adam(1e-5),
-                loss="sparse_categorical_crossentropy",
-                metrics=["accuracy"],
-            )
-            cb_s2 = [
-                EarlyStopping(monitor="val_loss", patience=4, restore_best_weights=True),
-                ReduceLROnPlateau(
-                    monitor="val_loss", factor=0.5, patience=2, min_lr=1e-7
-                ),
-                ModelCheckpoint(
-                    model_path,
-                    monitor="val_loss",
-                    save_best_only=True,
-                    initial_value_threshold=best_s1_val_loss,
-                ),
-            ]
-            h2 = model.fit(
-                train_ds,
-                validation_data=val_ds,
-                epochs=args.finetune_epochs,
-                callbacks=cb_s2,
-            )
-            history_dict = merge_histories(h1, h2)
-        else:
-            history_dict = h1.history
 
     train_seconds = time.perf_counter() - t0
-    best_model = tf.keras.models.load_model(model_path)
+    best_model = tf.keras.models.load_model(model_path, compile=False)
     (args.models_dir / f"{args.model}_classes.json").write_text(
         json.dumps(class_names, indent=2, ensure_ascii=False), encoding="utf-8"
     )
