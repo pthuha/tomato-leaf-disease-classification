@@ -1,4 +1,4 @@
-"""Self-check tests cho repo CS231 Tomato Leaf Disease Classification."""
+"""Self-check tests cho khung chung repo CS231 Tomato Leaf Disease Classification."""
 
 import csv
 import importlib.util
@@ -16,21 +16,12 @@ if str(ROOT) not in sys.path:
 import evaluate
 import split_data
 
-HAS_CLASSICAL_DEPS = all(
-    importlib.util.find_spec(pkg) is not None
-    for pkg in ("numpy", "sklearn", "skimage", "PIL")
-)
-HAS_TF = importlib.util.find_spec("tensorflow") is not None
+HAS_SKLEARN = importlib.util.find_spec("sklearn") is not None
 
 
 class TestCorePipeline(unittest.TestCase):
     def test_all_python_files_compile(self):
-        for fname in (
-            "split_data.py",
-            "evaluate.py",
-            "train_classical.py",
-            "train_cnn.py",
-        ):
+        for fname in ("split_data.py", "evaluate.py"):
             py_compile.compile(str(ROOT / fname), doraise=True)
 
     def test_split_notebook_valid_json_and_syntax(self):
@@ -77,7 +68,6 @@ class TestCorePipeline(unittest.TestCase):
                 self.assertTrue(f_train.isdisjoint(f_test))
                 self.assertTrue(f_val.isdisjoint(f_test))
                 self.assertEqual(len(f_train | f_val | f_test), 20)
-
                 self.assertEqual(
                     f_train, {p.name for p in (out2 / "train" / cls).iterdir()}
                 )
@@ -127,15 +117,21 @@ class TestCorePipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             res_dir = Path(tmp)
             samples = [
-                ("hsv_hog_knn", 0.72, 0.70),
-                ("vgg16", 0.96, 0.95),
-                ("custom_cnn", 0.89, 0.88),
+                ("knn_hsv", "knn", "hsv", 57, 0.72, 0.70),
+                ("svm_fusion", "svm", "fusion", 1849, 0.91, 0.90),
+                ("rf_lbp", "rf", "lbp", 28, 0.80, 0.78),
             ]
-            for name, acc, f1 in samples:
+            for name, clf, feat, dim, acc, f1 in samples:
                 (res_dir / f"{name}_metrics.json").write_text(
                     json.dumps(
                         {
                             "model": name,
+                            "classifier": clf,
+                            "feature": feat,
+                            "n_features": dim,
+                            "segment": True,
+                            "clahe": True,
+                            "pca": None,
                             "accuracy": acc,
                             "precision_macro": f1,
                             "recall_macro": f1,
@@ -149,22 +145,18 @@ class TestCorePipeline(unittest.TestCase):
                 )
 
             rows = evaluate.compare_models(res_dir)
-            self.assertEqual([r["model"] for r in rows], ["vgg16", "custom_cnn", "hsv_hog_knn"])
+            self.assertEqual([r["model"] for r in rows], ["svm_fusion", "rf_lbp", "knn_hsv"])
 
             csv_path = res_dir / "comparison.csv"
             self.assertTrue(csv_path.is_file())
             with csv_path.open("r", encoding="utf-8") as f:
                 csv_rows = list(csv.DictReader(f))
-            self.assertEqual([r["model"] for r in csv_rows], ["vgg16", "custom_cnn", "hsv_hog_knn"])
+            self.assertEqual([r["model"] for r in csv_rows], ["svm_fusion", "rf_lbp", "knn_hsv"])
+            self.assertEqual(csv_rows[0]["feature"], "fusion")
+            self.assertEqual(csv_rows[0]["n_features"], "1849")
 
-
-class TestMLSmoke(unittest.TestCase):
-    @unittest.skipUnless(HAS_CLASSICAL_DEPS, "Thiếu numpy/sklearn/skimage/PIL")
-    def test_compute_metrics_and_hsv_hog_shape(self):
-        import numpy as np
-        from PIL import Image
-        import train_classical
-
+    @unittest.skipUnless(HAS_SKLEARN, "Thiếu scikit-learn")
+    def test_compute_metrics(self):
         metrics, report, cm = evaluate.compute_metrics([0, 1, 1, 0], [0, 1, 0, 0], ["A", "B"])
         self.assertAlmostEqual(metrics["accuracy"], 0.75)
         self.assertEqual(cm.shape, (2, 2))
@@ -173,73 +165,6 @@ class TestMLSmoke(unittest.TestCase):
         _, report_missing, cm_missing = evaluate.compute_metrics([0, 1], [0, 0], ["A", "B", "C"])
         self.assertEqual(cm_missing.shape, (3, 3))
         self.assertIn("C", report_missing)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            img_path = Path(tmp) / "leaf.jpg"
-            Image.new("RGB", (64, 64), color=(30, 140, 40)).save(img_path)
-            feat = train_classical.extract_hsv_hog(img_path)
-            self.assertEqual(feat.shape, (2276,))
-            self.assertTrue(np.isfinite(feat).all())
-
-    @unittest.skipUnless(HAS_TF, "Thiếu TensorFlow")
-    def test_keras_models_shapes_and_unfreeze(self):
-        import numpy as np
-        import train_cnn
-
-        cnn = train_cnn.build_custom_cnn(10)
-        out_cnn = cnn(np.zeros((2, 128, 128, 3), dtype=np.float32), training=False)
-        self.assertEqual(tuple(out_cnn.shape), (2, 10))
-
-        vgg, base = train_cnn.build_vgg16(10, weights=None)
-        out_vgg = vgg(np.zeros((2, 224, 224, 3), dtype=np.float32), training=False)
-        self.assertEqual(tuple(out_vgg.shape), (2, 10))
-        self.assertFalse(any(layer.trainable for layer in base.layers))
-
-        train_cnn.unfreeze_block5(base)
-        trainable_names = [l.name for l in base.layers if l.trainable]
-        self.assertTrue(len(trainable_names) > 0)
-        self.assertTrue(all(name.startswith("block5") for name in trainable_names))
-
-    @unittest.skipUnless(HAS_TF, "Thiếu TensorFlow")
-    def test_vgg16_two_stage_and_make_datasets(self):
-        from PIL import Image
-        import tensorflow as tf
-        import train_cnn
-
-        with tempfile.TemporaryDirectory() as tmp:
-            data_dir = Path(tmp) / "split"
-            for split_name in ("train", "val", "test"):
-                for idx, cls in enumerate(("Tomato___A", "Tomato___B")):
-                    cls_dir = data_dir / split_name / cls
-                    cls_dir.mkdir(parents=True)
-                    for i in range(2):
-                        Image.new("RGB", (32, 32), color=(idx * 100, 50, 50)).save(
-                            cls_dir / f"{i}.jpg"
-                        )
-
-            class_names, train_ds, val_ds, _, y_test = train_cnn.make_datasets(
-                data_dir=data_dir,
-                img_size=(32, 32),
-                batch_size=2,
-                seed=42,
-                preprocess_fn=lambda x: tf.cast(x, tf.float32) / 255.0,
-            )
-            self.assertEqual(class_names, ["Tomato___A", "Tomato___B"])
-            self.assertEqual(y_test.tolist(), [0, 0, 1, 1])
-
-            vgg, base = train_cnn.build_vgg16(2, input_shape=(32, 32, 3), weights=None)
-            model_path = Path(tmp) / "vgg16.keras"
-            hist = train_cnn.train_vgg16_two_stage(
-                model=vgg,
-                base_model=base,
-                train_ds=train_ds,
-                val_ds=val_ds,
-                model_path=model_path,
-                epochs=1,
-                finetune_epochs=1,
-            )
-            self.assertTrue(model_path.is_file())
-            self.assertEqual(len(hist["val_loss"]), 2)
 
 
 if __name__ == "__main__":

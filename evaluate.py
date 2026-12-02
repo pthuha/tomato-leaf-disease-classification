@@ -1,4 +1,4 @@
-"""Đánh giá mô hình, vẽ biểu đồ và tổng hợp bảng so sánh 3 model."""
+"""Đánh giá mô hình, vẽ biểu đồ và tổng hợp bảng so sánh mô hình x đặc trưng."""
 
 import argparse
 import csv
@@ -7,6 +7,12 @@ from pathlib import Path
 
 COMPARISON_FIELDS = [
     "model",
+    "classifier",
+    "feature",
+    "n_features",
+    "segment",
+    "clahe",
+    "pca",
     "accuracy",
     "precision_macro",
     "recall_macro",
@@ -155,13 +161,14 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
             writer.writerow({k: row.get(k, "") for k in COMPARISON_FIELDS})
 
     print(
-        f"{'Model':16} {'Acc':>8} {'P-macro':>8} {'R-macro':>8} "
+        f"{'Run':22} {'Dim':>6} {'Acc':>8} {'P-macro':>8} {'R-macro':>8} "
         f"{'F1-macro':>9} {'Train(s)':>9} {'Infer(ms)':>10}"
     )
-    print("-" * 74)
+    print("-" * 88)
     for r in rows:
         print(
-            f"{str(r.get('model', '')):16} "
+            f"{str(r.get('model', '')):22} "
+            f"{str(r.get('n_features', '-')):>6} "
             f"{float(r.get('accuracy', 0)):8.4f} "
             f"{float(r.get('precision_macro', 0)):8.4f} "
             f"{float(r.get('recall_macro', 0)):8.4f} "
@@ -180,19 +187,20 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         names = [r["model"] for r in rows]
         accs = [float(r.get("accuracy", 0.0)) for r in rows]
         f1s = [float(r.get("f1_macro", 0.0)) for r in rows]
-        x = np.arange(len(names))
-        width = 0.35
+        y = np.arange(len(names))
+        height = 0.35
 
-        fig, ax = plt.subplots(figsize=(8, 4.5))
-        ax.bar(x - width / 2, accs, width, label="Accuracy")
-        ax.bar(x + width / 2, f1s, width, label="F1-macro")
-        ax.set_xticks(x)
-        ax.set_xticklabels(names)
-        ax.set_ylim(0, 1.08)
-        ax.set_ylabel("Score")
-        ax.set_title("So sánh 3 mô hình phân loại bệnh lá cà chua")
+        fig, ax = plt.subplots(figsize=(9, max(4.5, 0.5 * len(names) + 1.5)))
+        ax.barh(y - height / 2, accs, height, label="Accuracy")
+        ax.barh(y + height / 2, f1s, height, label="F1-macro")
+        ax.set_yticks(y)
+        ax.set_yticklabels(names)
+        ax.invert_yaxis()
+        ax.set_xlim(0, 1.08)
+        ax.set_xlabel("Score")
+        ax.set_title("So sánh mô hình × đặc trưng (Tomato Leaf Disease)")
         ax.legend()
-        ax.grid(axis="y", alpha=0.3)
+        ax.grid(axis="x", alpha=0.3)
         fig.tight_layout()
         fig.savefig(out_dir / "comparison.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
