@@ -80,3 +80,5 @@ python evaluate.py --results-dir results
 
 Dataset được chia từ bản gốc `abdallahalidev/plantvillage-dataset` (`color/`) với `seed=42` (`70/15/15`).
 - **Cảnh báo rò rỉ dữ liệu (Data Leakage):** Không tự chia ngẫu nhiên từ `vipoooool/new-plant-diseases-dataset` (`Augmented`) vì các biến thể xoay/lật của cùng 1 lá sẽ rơi vào cả `train` và `test`, làm độ chính xác test bị ảo.
+
+*Các thành viên chạy git pull origin main trước khi tách nhánh feat/tv.*
