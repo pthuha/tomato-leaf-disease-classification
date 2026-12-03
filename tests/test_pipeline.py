@@ -17,6 +17,8 @@ import evaluate
 import split_data
 
 HAS_SKLEARN = importlib.util.find_spec("sklearn") is not None
+HAS_MATPLOTLIB = importlib.util.find_spec("matplotlib") is not None
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 class TestCorePipeline(unittest.TestCase):
@@ -113,6 +115,35 @@ class TestCorePipeline(unittest.TestCase):
             self.assertTrue(f_val.isdisjoint(f_test))
             self.assertEqual(len(f_train | f_val | f_test), 20)
 
+    def test_split_data_overwrite_preserves_existing_on_invalid_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            good_src = tmp_path / "good"
+            cls_dir = good_src / "Tomato___healthy"
+            cls_dir.mkdir(parents=True)
+            for i in range(20):
+                (cls_dir / f"img_{i:02d}.jpg").write_bytes(b"fake")
+
+            out = tmp_path / "out"
+            split_data.split_dataset(good_src, out, seed=42)
+            orig_train = {p.name for p in (out / "train" / "Tomato___healthy").iterdir()}
+
+            bad_src = tmp_path / "bad"
+            (bad_src / "Tomato___Early_blight").mkdir(parents=True)
+            for i in range(20):
+                (bad_src / "Tomato___Early_blight" / f"ok_{i:02d}.jpg").write_bytes(b"fake")
+            (bad_src / "Tomato___Late_blight").mkdir(parents=True)
+            (bad_src / "Tomato___Late_blight" / "only_one.jpg").write_bytes(b"fake")
+
+            with self.assertRaises(ValueError):
+                split_data.split_dataset(bad_src, out, overwrite=True)
+
+            self.assertEqual(
+                {p.name for p in (out / "train" / "Tomato___healthy").iterdir()},
+                orig_train,
+            )
+            self.assertFalse((out / "train" / "Tomato___Early_blight").exists())
+
     def test_compare_models_outputs_sorted_csv(self):
         with tempfile.TemporaryDirectory() as tmp:
             res_dir = Path(tmp)
@@ -165,6 +196,47 @@ class TestCorePipeline(unittest.TestCase):
         _, report_missing, cm_missing = evaluate.compute_metrics([0, 1], [0, 0], ["A", "B", "C"])
         self.assertEqual(cm_missing.shape, (3, 3))
         self.assertIn("C", report_missing)
+
+    @unittest.skipUnless(
+        HAS_SKLEARN and HAS_MATPLOTLIB and HAS_NUMPY,
+        "Thiếu scikit-learn / matplotlib / numpy",
+    )
+    def test_save_eval_outputs_roundtrip_and_preserves_backend(self):
+        import matplotlib
+        import numpy as np
+
+        backend_before = matplotlib.get_backend()
+        with tempfile.TemporaryDirectory() as tmp:
+            res_dir = Path(tmp)
+            record = evaluate.save_eval_outputs(
+                model_name="rf_fusion",
+                y_true=[0, 1, 1, 0],
+                y_pred=[0, 1, 0, 0],
+                class_names=["Tomato___A", "Tomato___B"],
+                results_dir=res_dir,
+                extra={
+                    "classifier": "rf",
+                    "feature": "fusion",
+                    "n_features": np.int64(1849),
+                    "segment": np.bool_(True),
+                    "clahe": True,
+                    "pca": None,
+                    "train_seconds": np.float32(1.5),
+                    "infer_ms_per_image": 0.4,
+                },
+            )
+            self.assertEqual(record["model"], "rf_fusion")
+            self.assertTrue((res_dir / "rf_fusion_metrics.json").is_file())
+            self.assertTrue((res_dir / "rf_fusion_report.txt").is_file())
+            self.assertTrue((res_dir / "rf_fusion_cm.png").is_file())
+
+            rows = evaluate.compare_models(res_dir)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["n_features"], 1849)
+            self.assertIs(rows[0]["segment"], True)
+            self.assertTrue((res_dir / "comparison.csv").is_file())
+            self.assertTrue((res_dir / "comparison.png").is_file())
+            self.assertEqual(matplotlib.get_backend(), backend_before)
 
 
 if __name__ == "__main__":

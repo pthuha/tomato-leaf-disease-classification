@@ -55,6 +55,14 @@ def compute_metrics(y_true, y_pred, class_names=None):
     return metrics, report, cm
 
 
+def _json_default(obj):
+    if hasattr(obj, "item") and getattr(obj, "ndim", 0) == 0:
+        return obj.item()
+    if hasattr(obj, "tolist"):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
 def save_eval_outputs(
     model_name: str,
     y_true,
@@ -64,10 +72,8 @@ def save_eval_outputs(
     extra: dict | None = None,
 ) -> dict:
     """Lưu JSON metrics, text classification report và ảnh confusion matrix."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
 
     out_dir = Path(results_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -76,12 +82,16 @@ def save_eval_outputs(
     record = {"model": model_name, **metrics, **(extra or {})}
 
     (out_dir / f"{model_name}_metrics.json").write_text(
-        json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8"
+        json.dumps(record, indent=2, ensure_ascii=False, default=_json_default),
+        encoding="utf-8",
     )
     (out_dir / f"{model_name}_report.txt").write_text(report, encoding="utf-8")
 
     short_names = [c.replace("Tomato___", "") for c in class_names]
-    fig, ax = plt.subplots(figsize=(10, 8))
+    # Use OO FigureCanvasAgg so headless CLI works without switching notebook pyplot backends.
+    fig = Figure(figsize=(10, 8))
+    FigureCanvasAgg(fig)
+    ax = fig.subplots()
     im = ax.imshow(cm, interpolation="nearest", cmap="Blues")
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     thresh = cm.max() / 2.0 if cm.size else 0.0
@@ -104,43 +114,9 @@ def save_eval_outputs(
     ax.set_xlabel("Predicted label")
     fig.tight_layout()
     fig.savefig(out_dir / f"{model_name}_cm.png", dpi=150, bbox_inches="tight")
-    plt.close(fig)
 
     print(f"[{model_name}] Accuracy={record['accuracy']:.4f}, F1-macro={record['f1_macro']:.4f}")
     return record
-
-
-def plot_history(history, model_name: str, results_dir: str | Path = "results") -> Path:
-    """Vẽ đường cong accuracy/loss theo epoch và lưu PNG."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    hist = history.history if hasattr(history, "history") else history
-    out_dir = Path(results_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    save_path = out_dir / f"{model_name}_history.png"
-
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-    axes[0].plot(hist.get("accuracy", []), label="Train")
-    axes[0].plot(hist.get("val_accuracy", []), label="Val")
-    axes[0].set_title(f"{model_name} - Accuracy")
-    axes[0].set_xlabel("Epoch")
-    axes[0].legend()
-    axes[0].grid(True, alpha=0.3)
-
-    axes[1].plot(hist.get("loss", []), label="Train")
-    axes[1].plot(hist.get("val_loss", []), label="Val")
-    axes[1].set_title(f"{model_name} - Loss")
-    axes[1].set_xlabel("Epoch")
-    axes[1].legend()
-    axes[1].grid(True, alpha=0.3)
-
-    fig.tight_layout()
-    fig.savefig(save_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return save_path
 
 
 def compare_models(results_dir: str | Path = "results") -> list[dict]:
@@ -178,10 +154,8 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         )
 
     try:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
         import numpy as np
 
         names = [r["model"] for r in rows]
@@ -190,7 +164,9 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         y = np.arange(len(names))
         height = 0.35
 
-        fig, ax = plt.subplots(figsize=(9, max(4.5, 0.5 * len(names) + 1.5)))
+        fig = Figure(figsize=(9, max(4.5, 0.5 * len(names) + 1.5)))
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
         ax.barh(y - height / 2, accs, height, label="Accuracy")
         ax.barh(y + height / 2, f1s, height, label="F1-macro")
         ax.set_yticks(y)
@@ -203,7 +179,6 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         ax.grid(axis="x", alpha=0.3)
         fig.tight_layout()
         fig.savefig(out_dir / "comparison.png", dpi=150, bbox_inches="tight")
-        plt.close(fig)
     except ImportError as exc:
         print(f"[WARNING] Không vẽ được comparison.png do thiếu thư viện: {exc}")
 

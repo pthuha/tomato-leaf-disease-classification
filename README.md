@@ -9,7 +9,12 @@ Nhóm gồm **3 thành viên**, tách biệt hẳn file và nhánh Git: mỗi ng
 ## 1. Khung dùng chung & Quy ước ghép code
 
 - **Dữ liệu:** dùng chung bộ đã chia cố định `train / val / test` (`70/15/15`, `seed=42`) bằng `split_data.py`.
-- **Interface đặc trưng (`features/`):** mọi hàm trích xuất nhận `(rgb: float32 [128, 128, 3], mask: bool [128, 128])` và trả về vector 1D `float32` không có `NaN/Inf`.
+- **Interface đặc trưng (`features/`):**
+  - Định dạng ảnh dùng chung: `rgb` là `np.float32` shape `(128, 128, 3)` trong miền **`[0.0, 1.0]`**, `mask` là `bool` shape `(128, 128)` (`True` = vùng lá, `False` = nền).
+  - Tiền xử lý (`features/preprocess.py`): `preprocess_image(path, use_clahe=True, use_segment=True) -> tuple[np.ndarray, np.ndarray]` trả về `(rgb, mask)`.
+  - Trích xuất (`features/{hsv,lbp,hog}.py`): `extract_hsv(rgb, mask)`, `extract_lbp(rgb, mask)`, `extract_hog(rgb, mask)` đều trả về vector 1D `float32` không có `NaN/Inf`.
+  - Ghép đặc trưng (`features/fusion.py`): `fuse_features(hsv, lbp, hog) -> np.ndarray` ghép đúng thứ tự `[HSV | LBP | HOG]` kèm Block-wise L2 Normalization.
+  - Bộ đọc dữ liệu (`features/loader.py`): `load_split_paths(data_dir)` và `extract_split_features(paths, feature_names=..., use_clahe=True, use_segment=True)`.
 - **Chuẩn đầu ra (`evaluate.py`):** mọi script huấn luyện gọi `evaluate.save_eval_outputs(...)` với tên chạy dạng `{model}_{feature}` (ví dụ `knn_hsv`, `svm_fusion`, `rf_hog`) kèm metadata (`classifier`, `feature`, `n_features`, `segment`, `clahe`, `pca`, `train_seconds`, `infer_ms_per_image`) để tổng hợp chung vào `results/`.
 
 ---

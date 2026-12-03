@@ -70,18 +70,14 @@ def split_dataset(
 
     classes = find_tomato_classes(source_path)
     existing = [output_path / s for s in ("train", "val", "test") if (output_path / s).exists()]
-    if existing:
-        if not overwrite:
-            raise FileExistsError(
-                f"Thư mục đầu ra đã có dữ liệu split: {output_path}. Dùng --overwrite để ghi đè."
-            )
-        for split_dir in existing:
-            shutil.rmtree(split_dir)
+    if existing and not overwrite:
+        raise FileExistsError(
+            f"Thư mục đầu ra đã có dữ liệu split: {output_path}. Dùng --overwrite để ghi đè."
+        )
 
     rng = random.Random(seed)
-    output_path.mkdir(parents=True, exist_ok=True)
-    summary: list[dict] = []
-
+    # Validate every class before removing old splits so invalid input never wipes good data.
+    planned: list[tuple[str, dict[str, list[Path]], int]] = []
     for cls in classes:
         images = sorted(
             p
@@ -100,8 +96,16 @@ def split_dataset(
         }
         if n == 0 or any(len(v) == 0 for v in splits.values()):
             raise ValueError(f"Lớp '{cls}' không đủ ảnh để chia (tổng={n}).")
+        planned.append((cls, splits, n))
 
-        # shortcut: copies image files into output_dir (~300MB on PlantVillage); switch to CSV manifest if dataset grows much larger
+    for split_dir in existing:
+        shutil.rmtree(split_dir)
+
+    output_path.mkdir(parents=True, exist_ok=True)
+    summary: list[dict] = []
+
+    # shortcut: copies image files into output_dir (~300MB on PlantVillage); switch to CSV manifest if dataset grows much larger
+    for cls, splits, n in planned:
         for split_name, files in splits.items():
             dst_dir = output_path / split_name / cls
             dst_dir.mkdir(parents=True, exist_ok=True)
