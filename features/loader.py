@@ -1,5 +1,6 @@
 """Đọc dataset train/val/test và trích xuất song song các bộ đặc trưng."""
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import joblib
@@ -95,7 +96,7 @@ def _extract_one(
 
 
 def extract_split_features(
-    paths: list[Path],
+    paths: Iterable[str | Path],
     feature_names: str | tuple[str, ...] | list[str] = VALID_FEATURES,
     use_clahe: bool = True,
     use_segment: bool = True,
@@ -103,6 +104,9 @@ def extract_split_features(
     desc: str = "Extracting",
 ) -> dict[str, np.ndarray]:
     """Tiền xử lý mỗi ảnh 1 lần và trích xuất song song các đặc trưng được yêu cầu."""
+    if isinstance(paths, (str, Path)):
+        raise TypeError("paths phải là danh sách đường dẫn ảnh, không phải 1 đường dẫn đơn.")
+    paths = list(paths)
     if not paths:
         raise ValueError("Danh sách đường dẫn ảnh rỗng.")
 
@@ -120,11 +124,17 @@ def extract_split_features(
     # Kiểm tra import ngay ở process chính để báo lỗi gọn trước khi spawn worker.
     _resolve_funcs(needed_base, need_fusion)
 
-    rows = joblib.Parallel(n_jobs=n_jobs)(
-        joblib.delayed(_extract_one)(
-            p, requested, needed_base, need_fusion, use_clahe, use_segment
+    rows = list(
+        tqdm(
+            joblib.Parallel(n_jobs=n_jobs, return_as="generator")(
+                joblib.delayed(_extract_one)(
+                    p, requested, needed_base, need_fusion, use_clahe, use_segment
+                )
+                for p in paths
+            ),
+            total=len(paths),
+            desc=desc,
         )
-        for p in tqdm(paths, desc=desc)
     )
     return {
         name: np.vstack([row[name] for row in rows]).astype(np.float32, copy=False)

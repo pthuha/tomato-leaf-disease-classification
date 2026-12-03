@@ -39,10 +39,21 @@ class TestTV3Features(unittest.TestCase):
         self.assertFalse(np.allclose(v_masked, v_all))
         self.assertEqual(float(np.linalg.norm(v_empty)), 0.0)
 
-        # Đổi nền ngoài mask không được làm đổi HOG.
+        # Đổi nền ngoài mask (kể cả NaN) không được làm đổi HOG.
         rgb_other_bg = rgb.copy()
         rgb_other_bg[~mask] = 1.0
         self.assertTrue(np.array_equal(v_masked, extract_hog(rgb_other_bg, mask)))
+
+        rgb_nan_bg = rgb.copy()
+        rgb_nan_bg[0, 0, 0] = np.nan
+        self.assertTrue(np.array_equal(v_masked, extract_hog(rgb_nan_bg, mask)))
+
+        # NaN/Inf nằm trong vùng lá phải báo lỗi.
+        for bad_val in (np.nan, np.inf):
+            rgb_bad = rgb.copy()
+            rgb_bad[50, 50, 0] = bad_val
+            with self.assertRaises(ValueError):
+                extract_hog(rgb_bad, mask)
 
         with self.assertRaises(ValueError):
             extract_hog(np.zeros((128, 128), dtype=np.float32), mask)
@@ -134,10 +145,45 @@ class TestTV3Features(unittest.TestCase):
             self.assertEqual(out["fusion"].shape, (2, 1849))
             self.assertEqual(out["fusion"].dtype, np.float32)
 
+            # Yêu cầu chuỗi đơn "fusion" chỉ trả đúng key "fusion".
+            out_fusion = extract_split_features(paths, feature_names="fusion", n_jobs=1)
+            self.assertEqual(set(out_fusion.keys()), {"fusion"})
+            self.assertTrue(np.array_equal(out_fusion["fusion"], out["fusion"]))
+
+            # Nhận được mảng NumPy và generator; chặn đường dẫn đơn và generator rỗng.
+            out_np = extract_split_features(
+                np.asarray(paths, dtype=object), feature_names="fusion", n_jobs=1
+            )
+            out_gen = extract_split_features(
+                (p for p in paths), feature_names="fusion", n_jobs=1
+            )
+            self.assertTrue(np.array_equal(out_np["fusion"], out["fusion"]))
+            self.assertTrue(np.array_equal(out_gen["fusion"], out["fusion"]))
+
+            with self.assertRaises(TypeError):
+                extract_split_features(paths[0], feature_names="hog", n_jobs=1)
+            with self.assertRaises(TypeError):
+                extract_split_features(str(paths[0]), feature_names="hog", n_jobs=1)
             with self.assertRaises(ValueError):
                 extract_split_features([], feature_names="hog", n_jobs=1)
             with self.assertRaises(ValueError):
+                extract_split_features((p for p in []), feature_names="hog", n_jobs=1)
+            with self.assertRaises(ValueError):
                 extract_split_features(paths, feature_names=("unknown",), n_jobs=1)
+
+        # Yêu cầu chuỗi đơn "hog" không được lazy-import hsv/lbp/fusion.
+        hog_only_mocks = {
+            "features.preprocess": fake_prep,
+            "features.hsv": None,
+            "features.lbp": None,
+            "features.fusion": None,
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules, hog_only_mocks):
+            p = Path(tmp) / "only.jpg"
+            Image.fromarray(np.full((32, 32, 3), 100, dtype=np.uint8)).save(p)
+            out_hog = extract_split_features([p], feature_names="hog", n_jobs=1)
+            self.assertEqual(set(out_hog.keys()), {"hog"})
+            self.assertEqual(out_hog["hog"].shape, (1, 1764))
 
 
 if __name__ == "__main__":
