@@ -1,0 +1,304 @@
+"""Huấn luyện và đánh giá mô hình SVM (RBF) trên các bộ đặc trưng HSV, LBP, HOG, Fusion."""
+
+import argparse
+import time
+from pathlib import Path
+from typing import Iterable
+
+import joblib
+import numpy as np
+from sklearn.metrics import f1_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+
+import evaluate
+from features.loader import VALID_FEATURES, extract_split_features, load_split_paths
+
+SPLITS = ("train", "val", "test")
+
+
+def _positive_float(value: str) -> float:
+    try:
+        val = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Giá trị số không hợp lệ: {value!r}") from exc
+    if not np.isfinite(val) or val <= 0:
+        raise argparse.ArgumentTypeError(f"Giá trị phải là số dương hữu hạn, nhận: {value!r}")
+    return val
+
+
+def _parse_gamma(value: str) -> str | float:
+    if value in ("scale", "auto"):
+        return value
+    return _positive_float(value)
+
+
+def _parse_class_weight(value: str) -> str | None:
+    lowered = value.strip().lower()
+    if lowered == "none":
+        return None
+    if lowered == "balanced":
+        return "balanced"
+    raise argparse.ArgumentTypeError(f"class_weight chỉ nhận 'none' hoặc 'balanced', nhận: {value!r}")
+
+
+def load_or_extract_splits(
+    classes: list[str],
+    splits: dict[str, tuple[list[Path], np.ndarray]],
+    feature_names: tuple[str, ...],
+    use_clahe: bool = True,
+    use_segment: bool = True,
+    n_jobs: int = -1,
+    cache_dir: str | Path | None = None,
+) -> dict[str, dict[str, np.ndarray]]:
+    """Đọc từ cache .npz (nếu khớp nhãn/lớp) hoặc trích đặc trưng 1 lần mỗi split."""
+    if cache_dir is None:
+        return {
+            split: extract_split_features(
+                splits[split][0],
+                feature_names=feature_names,
+                use_clahe=use_clahe,
+                use_segment=use_segment,
+                n_jobs=n_jobs,
+                desc=f"{split} ({','.join(feature_names)})",
+            )
+            for split in SPLITS
+        }
+
+    cache_path = Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
+    cached: dict[str, np.ndarray] = {}
+    if cache_path.is_file():
+        with np.load(cache_path, allow_pickle=False) as data:
+            cached = {k: data[k].copy() for k in data.files}
+        valid = (
+            "classes" in cached
+            and cached["classes"].tolist() == list(classes)
+            and all(f"y_{s}" in cached and np.array_equal(cached[f"y_{s}"], splits[s][1]) for s in SPLITS)
+        )
+        if not valid:
+            cached = {}
+
+    missing = tuple(f for f in feature_names if not all(f"{s}_{f}" in cached for s in SPLITS))
+    if missing:
+        cached["classes"] = np.asarray(classes)
+        for split in SPLITS:
+            paths, labels = splits[split]
+            cached[f"y_{split}"] = np.asarray(labels, dtype=np.int64)
+            extracted = extract_split_features(
+                paths,
+                feature_names=missing,
+                use_clahe=use_clahe,
+                use_segment=use_segment,
+                n_jobs=n_jobs,
+                desc=f"{split} ({','.join(missing)})",
+            )
+            for feat in missing:
+                cached[f"{split}_{feat}"] = extracted[feat]
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(cache_path, **cached)
+
+    return {
+        split: {feat: np.asarray(cached[f"{split}_{feat}"], dtype=np.float32) for feat in feature_names}
+        for split in SPLITS
+    }
+
+
+def tune_and_evaluate_svm(
+    feature: str,
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    X_val: np.ndarray,
+    y_val: np.ndarray,
+    X_test: np.ndarray,
+    y_test: np.ndarray,
+    classes: list[str],
+    *,
+    c_values: Iterable[float],
+    gamma_values: Iterable[str | float],
+    class_weights: Iterable[str | None],
+    use_clahe: bool,
+    use_segment: bool,
+    models_dir: str | Path,
+    results_dir: str | Path,
+    model_name: str | None = None,
+    cache_size: float = 1000.0,
+) -> dict:
+    """Tune SVM (RBF) trên val theo F1-macro rồi lưu checkpoint và kết quả trên test."""
+    c_list = list(c_values)
+    g_list = list(gamma_values)
+    cw_list = list(class_weights)
+    if not c_list or not g_list or not cw_list:
+        raise ValueError("c_values, gamma_values và class_weights phải khác rỗng.")
+    if any(not np.isfinite(c) or c <= 0 for c in c_list):
+        raise ValueError(f"c_values phải chứa số dương hữu hạn, nhận: {c_list}")
+    if any(isinstance(g, (int, float)) and (not np.isfinite(g) or g <= 0) for g in g_list):
+        raise ValueError(f"gamma số phải dương hữu hạn, nhận: {g_list}")
+    if len(y_test) == 0:
+        raise ValueError("Tập test rỗng.")
+
+    run_name = model_name or f"svm_{feature}"
+    if feature == "fusion":
+        # fusion đã Block-wise L2 norm; StandardScaler sẽ làm HOG 1764d đè HSV/LBP.
+        scaler = None
+        X_tr, X_va = X_train, X_val
+    else:
+        scaler = StandardScaler()
+        X_tr = scaler.fit_transform(X_train)
+        X_va = scaler.transform(X_val)
+
+    best_val_f1 = -1.0
+    best_svc = None
+    best_params: dict[str, object] = {}
+    best_train_seconds = 0.0
+
+    for c in c_list:
+        for gamma in g_list:
+            for cw in cw_list:
+                svc = SVC(kernel="rbf", C=c, gamma=gamma, class_weight=cw, cache_size=cache_size)
+                t0 = time.perf_counter()
+                svc.fit(X_tr, y_train)
+                train_sec = time.perf_counter() - t0
+                val_f1 = f1_score(y_val, svc.predict(X_va), average="macro", zero_division=0)
+                print(f"[{run_name}] C={c}, gamma={gamma}, class_weight={cw} -> val F1-macro={val_f1:.4f} (t={train_sec:.2f}s)")
+                if val_f1 > best_val_f1:
+                    best_val_f1 = val_f1
+                    best_svc = svc
+                    best_params = {"C": c, "gamma": gamma, "class_weight": cw}
+                    best_train_seconds = train_sec
+
+    assert best_svc is not None
+    best_model = best_svc if scaler is None else Pipeline([("scaler", scaler), ("svm", best_svc)])
+
+    t_inf = time.perf_counter()
+    y_pred = best_model.predict(X_test)
+    infer_ms = ((time.perf_counter() - t_inf) / len(y_test)) * 1000.0
+
+    models_path = Path(models_dir)
+    models_path.mkdir(parents=True, exist_ok=True)
+    joblib.dump(
+        {
+            "model": best_model,
+            "classes": classes,
+            "feature": feature,
+            "use_clahe": use_clahe,
+            "use_segment": use_segment,
+            "params": best_params,
+            "val_f1_macro": round(float(best_val_f1), 4),
+        },
+        models_path / f"{run_name}.joblib",
+    )
+
+    return evaluate.save_eval_outputs(
+        model_name=run_name,
+        y_true=y_test,
+        y_pred=y_pred,
+        class_names=classes,
+        results_dir=results_dir,
+        extra={
+            "classifier": "svm",
+            "feature": feature,
+            "n_features": int(X_train.shape[1]),
+            "segment": bool(use_segment),
+            "clahe": bool(use_clahe),
+            "pca": None,
+            "train_seconds": round(float(best_train_seconds), 2),
+            "infer_ms_per_image": round(float(infer_ms), 3),
+            **best_params,
+            "scaler": None if scaler is None else "StandardScaler",
+            "val_f1_macro": round(float(best_val_f1), 4),
+        },
+    )
+
+
+def run_training(
+    data_dir: str | Path,
+    *,
+    features: Iterable[str] = VALID_FEATURES,
+    models_dir: str | Path = Path("models"),
+    results_dir: str | Path = Path("results"),
+    cache_dir: str | Path | None = None,
+    use_clahe: bool = True,
+    use_segment: bool = True,
+    c_values: Iterable[float] = (1.0, 10.0),
+    gamma_values: Iterable[str | float] = ("scale",),
+    class_weights: Iterable[str | None] = (None, "balanced"),
+    n_jobs: int = -1,
+    cache_size: float = 1000.0,
+) -> list[dict]:
+    """Chạy trọn luồng trích đặc trưng và huấn luyện SVM cho các bộ đặc trưng yêu cầu."""
+    feat_list = tuple(dict.fromkeys(features))
+    if not feat_list or any(f not in VALID_FEATURES for f in feat_list):
+        raise ValueError(f"features phải thuộc {VALID_FEATURES}, nhận: {feat_list}")
+
+    classes, splits = load_split_paths(data_dir)
+    feats_by_split = load_or_extract_splits(
+        classes,
+        splits,
+        feat_list,
+        use_clahe=use_clahe,
+        use_segment=use_segment,
+        n_jobs=n_jobs,
+        cache_dir=cache_dir,
+    )
+    _, y_train = splits["train"]
+    _, y_val = splits["val"]
+    _, y_test = splits["test"]
+
+    return [
+        tune_and_evaluate_svm(
+            feat,
+            feats_by_split["train"][feat],
+            y_train,
+            feats_by_split["val"][feat],
+            y_val,
+            feats_by_split["test"][feat],
+            y_test,
+            classes,
+            c_values=c_values,
+            gamma_values=gamma_values,
+            class_weights=class_weights,
+            use_clahe=use_clahe,
+            use_segment=use_segment,
+            models_dir=models_dir,
+            results_dir=results_dir,
+            cache_size=cache_size,
+        )
+        for feat in feat_list
+    ]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Huấn luyện SVM (RBF) trên HSV, LBP, HOG, Fusion.")
+    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--features", nargs="+", choices=VALID_FEATURES, default=list(VALID_FEATURES))
+    parser.add_argument("--models-dir", type=Path, default=Path("models"))
+    parser.add_argument("--results-dir", type=Path, default=Path("results"))
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--no-clahe", action="store_true")
+    parser.add_argument("--no-segment", action="store_true")
+    parser.add_argument("--c-values", nargs="+", type=_positive_float, default=[1.0, 10.0])
+    parser.add_argument("--gamma-values", nargs="+", type=_parse_gamma, default=["scale"])
+    parser.add_argument("--class-weights", nargs="+", type=_parse_class_weight, default=[None, "balanced"])
+    parser.add_argument("--n-jobs", type=int, default=-1)
+    parser.add_argument("--cache-size", type=_positive_float, default=1000.0)
+    args = parser.parse_args()
+
+    run_training(
+        args.data_dir,
+        features=args.features,
+        models_dir=args.models_dir,
+        results_dir=args.results_dir,
+        cache_dir=args.cache_dir,
+        use_clahe=not args.no_clahe,
+        use_segment=not args.no_segment,
+        c_values=args.c_values,
+        gamma_values=args.gamma_values,
+        class_weights=args.class_weights,
+        n_jobs=args.n_jobs,
+        cache_size=args.cache_size,
+    )
+
+
+if __name__ == "__main__":
+    main()
