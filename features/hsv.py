@@ -5,8 +5,17 @@ HSV_BINS = (16, 16, 16)
 
 def extract_hsv(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Trích vector đặc trưng HSV 1D float32 (57 chiều) trên các pixel thuộc mask."""
-    hsv = rgb2hsv(np.clip(rgb, 0.0, 1.0))
-    pixels = hsv[mask] if np.any(mask) else hsv.reshape(-1, 3)
+    rgb_arr = np.asarray(rgb, dtype=np.float32)
+    mask_arr = np.asarray(mask, dtype=bool)
+    if rgb_arr.ndim != 3 or rgb_arr.shape[2] != 3 or rgb_arr.size == 0:
+        raise ValueError(f"Kỳ vọng rgb shape (H, W, 3) khác rỗng, nhận {rgb_arr.shape}")
+    if mask_arr.shape != rgb_arr.shape[:2]:
+        raise ValueError(f"mask shape {mask_arr.shape} không khớp rgb {rgb_arr.shape[:2]}")
+    if not np.isfinite(rgb_arr).all():
+        raise ValueError("Ảnh rgb chứa NaN hoặc Inf.")
+
+    rgb_pixels = rgb_arr[mask_arr] if np.any(mask_arr) else rgb_arr.reshape(-1, 3)
+    pixels = rgb2hsv(np.clip(rgb_pixels, 0.0, 1.0))
 
     hists = []
     moments = []

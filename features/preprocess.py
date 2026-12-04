@@ -1,3 +1,4 @@
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +41,7 @@ def _segment_leaf(lab: np.ndarray) -> np.ndarray:
     mask = closing(mask, disk(2))
     mask = binary_fill_holes(mask)
 
-        # Xóa các chấm nhiễu rời rạc nhỏ (< 10% diện tích lá chính), vẫn giữ lá phụ nếu có.
+    # Xóa các chấm nhiễu rời rạc nhỏ (< 10% diện tích lá chính), vẫn giữ lá phụ nếu có.
     labeled, n_comp = label(mask)
     if n_comp > 1:
         sizes = np.bincount(labeled.ravel())[1:]
@@ -65,7 +66,11 @@ def preprocess_image(
         lab_clahe = lab.copy()
         l_norm = np.clip(lab_clahe[..., 0] / 100.0, 0.0, 1.0)
         lab_clahe[..., 0] = equalize_adapthist(l_norm, clip_limit=0.01) * 100.0
-        rgb = np.clip(lab2rgb(lab_clahe), 0.0, 1.0).astype(np.float32)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message="Conversion from CIE-LAB", category=UserWarning
+            )
+            rgb = np.clip(lab2rgb(lab_clahe), 0.0, 1.0).astype(np.float32)
     if use_segment:
         mask = _segment_leaf(lab)
     else:
