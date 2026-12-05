@@ -1,23 +1,23 @@
 {
-  "model": "knn_hsv",
-  "accuracy": 0.84491587417703,
-  "precision_macro": 0.8268084269566115,
-  "recall_macro": 0.7997762777762679,
-  "f1_macro": 0.8074866128263855,
-  "f1_weighted": 0.8409038496209922,
   "classifier": "knn",
   "feature": "hsv",
   "n_features": 57,
   "segment": true,
   "clahe": true,
   "pca": null,
-  "train_seconds": 0.009,
-  "infer_ms_per_image": 0.109,
+  "train_seconds": 0.014,
+  "infer_ms_per_image": 0.134,
   "best_params": {
     "k": 7,
     "weights": "distance",
     "metric": "cosine",
     "use_scaler": true
   },
-  "val_f1_macro": 0.8043
+  "val_f1_macro": 0.8043,
+  "model": "knn_hsv",
+  "accuracy": 0.84491587417703,
+  "precision_macro": 0.8268084269566115,
+  "recall_macro": 0.7997762777762679,
+  "f1_macro": 0.8074866128263855,
+  "f1_weighted": 0.8409038496209922
 }

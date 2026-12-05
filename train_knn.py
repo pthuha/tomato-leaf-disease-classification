@@ -1,5 +1,7 @@
 import argparse
+import os
 import time
+import zipfile
 from pathlib import Path
 
 import joblib
@@ -11,78 +13,142 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import evaluate
-from features.loader import extract_split_features, load_split_paths
+from features.loader import VALID_FEATURES, extract_split_features, load_split_paths
 
-DEFAULT_FEATURES = ("hsv", "lbp", "hog", "fusion")
 DEFAULT_KS = (3, 5, 7, 9)
 DEFAULT_WEIGHTS = ("uniform", "distance")
 DEFAULT_METRICS = ("euclidean", "manhattan", "cosine")
 SPLITS = ("train", "val", "test")
 
 
+def _normalize_pca(pca: float | int | None) -> float | int | None:
+    """Chuẩn hóa tham số PCA: (0, 1) giữ float, số nguyên >= 1 ép int, còn lại báo lỗi."""
+    if pca is None:
+        return None
+    if isinstance(pca, bool):
+        raise ValueError(f"pca không hợp lệ: {pca!r}")
+    val = float(pca)
+    if not np.isfinite(val) or val <= 0:
+        raise ValueError(f"pca phải dương hữu hạn, nhận: {pca!r}")
+    if val < 1.0:
+        return val
+    if not val.is_integer():
+        raise ValueError(f"pca >= 1 phải là số nguyên (số chiều), nhận: {pca!r}")
+    return int(val)
+
+
+def _parse_pca_arg(value: str) -> float | int:
+    try:
+        parsed = _normalize_pca(float(value))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    assert parsed is not None
+    return parsed
+
+
+def _pca_tag(pca: float | int) -> str:
+    if isinstance(pca, int):
+        return f"pca{pca}d"
+    pct = pca * 100.0
+    if abs(pct - round(pct)) < 1e-6 and round(pct) < 100:
+        return f"pca{int(round(pct))}"
+    return f"pca{f'{pct:.4g}'.replace('.', 'p')}"
+
+
 def load_or_extract_features(
     data_dir: str | Path,
     cache_path: str | Path | None = None,
-    feature_names: tuple[str, ...] | list[str] = DEFAULT_FEATURES,
+    feature_names: tuple[str, ...] | list[str] = VALID_FEATURES,
     use_clahe: bool = True,
     use_segment: bool = True,
     n_jobs: int = -1,
 ) -> tuple[list[str], dict[str, dict[str, np.ndarray]], dict[str, np.ndarray]]:
-    """Đọc đặc trưng từ cache .npz nếu khớp cấu hình, hoặc trích xuất mới qua loader."""
+    """Đọc đặc trưng từ cache .npz nếu khớp dataset/cấu hình, hoặc trích bù qua loader."""
     features = tuple(dict.fromkeys(feature_names))
-    cache_file = Path(cache_path) if cache_path is not None else None
-
-    if cache_file is not None and cache_file.is_file():
-        with np.load(cache_file, allow_pickle=False) as npz:
-            required_keys = (
-                {"class_names", "use_clahe", "use_segment"}
-                | {f"y_{s}" for s in SPLITS}
-                | {f"{s}_{f}" for s in SPLITS for f in features}
-            )
-            if (
-                required_keys.issubset(npz.files)
-                and bool(npz["use_clahe"]) == bool(use_clahe)
-                and bool(npz["use_segment"]) == bool(use_segment)
-            ):
-                class_names = [str(c) for c in npz["class_names"].tolist()]
-                feats_by_split = {
-                    s: {f: np.asarray(npz[f"{s}_{f}"], dtype=np.float32) for f in features}
-                    for s in SPLITS
-                }
-                labels_by_split = {
-                    s: np.asarray(npz[f"y_{s}"], dtype=np.int64) for s in SPLITS
-                }
-                return class_names, feats_by_split, labels_by_split
+    if not features or any(f not in VALID_FEATURES for f in features):
+        raise ValueError(f"feature_names phải thuộc {VALID_FEATURES}, nhận: {features}")
 
     class_names, splits = load_split_paths(data_dir)
-    feats_by_split: dict[str, dict[str, np.ndarray]] = {}
-    labels_by_split: dict[str, np.ndarray] = {}
+    labels_by_split = {s: splits[s][1] for s in SPLITS}
+    split_paths = {
+        s: np.asarray([f"{p.parent.name}/{p.name}" for p in splits[s][0]])
+        for s in SPLITS
+    }
 
-    for split_name in SPLITS:
-        paths, labels = splits[split_name]
-        feats_by_split[split_name] = extract_split_features(
-            paths,
-            feature_names=features,
-            use_clahe=use_clahe,
-            use_segment=use_segment,
-            n_jobs=n_jobs,
-            desc=split_name.capitalize(),
-        )
-        labels_by_split[split_name] = labels
+    cache_file = Path(cache_path) if cache_path is not None else None
+    cached_payload: dict[str, np.ndarray] = {}
 
-    if cache_file is not None:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        payload: dict[str, np.ndarray] = {
-            "class_names": np.asarray(class_names),
-            "use_clahe": np.asarray(bool(use_clahe)),
-            "use_segment": np.asarray(bool(use_segment)),
-        }
+    if cache_file is not None and cache_file.is_file():
+        try:
+            with np.load(cache_file, allow_pickle=False) as npz:
+                files = set(npz.files)
+                valid = (
+                    "class_names" in files
+                    and "use_clahe" in files
+                    and "use_segment" in files
+                    and [str(c) for c in npz["class_names"].tolist()] == list(class_names)
+                    and bool(npz["use_clahe"]) == bool(use_clahe)
+                    and bool(npz["use_segment"]) == bool(use_segment)
+                    and all(
+                        f"y_{s}" in files
+                        and f"paths_{s}" in files
+                        and np.array_equal(npz[f"y_{s}"], labels_by_split[s])
+                        and np.array_equal(npz[f"paths_{s}"], split_paths[s])
+                        for s in SPLITS
+                    )
+                )
+                if valid:
+                    missing = tuple(
+                        f for f in features if not all(f"{s}_{f}" in files for s in SPLITS)
+                    )
+                    if not missing:
+                        feats_by_split = {
+                            s: {f: np.asarray(npz[f"{s}_{f}"], dtype=np.float32) for f in features}
+                            for s in SPLITS
+                        }
+                        return class_names, feats_by_split, labels_by_split
+                    cached_payload = {k: npz[k].copy() for k in npz.files}
+        except (OSError, zipfile.BadZipFile, EOFError, ValueError):
+            cached_payload = {}
+
+    missing = tuple(
+        f for f in features if not all(f"{s}_{f}" in cached_payload for s in SPLITS)
+    )
+    if missing:
+        cached_payload["class_names"] = np.asarray(class_names)
+        cached_payload["use_clahe"] = np.asarray(bool(use_clahe))
+        cached_payload["use_segment"] = np.asarray(bool(use_segment))
         for split_name in SPLITS:
-            payload[f"y_{split_name}"] = labels_by_split[split_name]
-            for feat_name in features:
-                payload[f"{split_name}_{feat_name}"] = feats_by_split[split_name][feat_name]
-        np.savez(cache_file, **payload)
+            paths, labels = splits[split_name]
+            cached_payload[f"y_{split_name}"] = labels
+            cached_payload[f"paths_{split_name}"] = split_paths[split_name]
+            extracted = extract_split_features(
+                paths,
+                feature_names=missing,
+                use_clahe=use_clahe,
+                use_segment=use_segment,
+                n_jobs=n_jobs,
+                desc=f"{split_name.capitalize()} ({','.join(missing)})",
+            )
+            for feat_name in missing:
+                cached_payload[f"{split_name}_{feat_name}"] = extracted[feat_name]
 
+        if cache_file is not None:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
+            try:
+                # Mở file handle trực tiếp để np.savez không tự nối thêm đuôi .npz.
+                with open(tmp_path, "wb") as f:
+                    np.savez(f, **cached_payload)
+                os.replace(tmp_path, cache_file)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+
+    feats_by_split = {
+        s: {f: np.asarray(cached_payload[f"{s}_{f}"], dtype=np.float32) for f in features}
+        for s in SPLITS
+    }
     return class_names, feats_by_split, labels_by_split
 
 
@@ -119,12 +185,12 @@ def build_knn_pipeline(
     n_jobs: int = -1,
 ) -> Pipeline:
     """Tạo sklearn Pipeline gồm Scaler (tùy chọn) -> PCA (tùy chọn) -> KNN."""
+    pca_norm = _normalize_pca(pca)
     steps: list[tuple[str, object]] = []
     if use_scaler:
         steps.append(("scaler", StandardScaler()))
-    if pca is not None:
-        n_components = int(pca) if pca >= 1 else float(pca)
-        steps.append(("pca", PCA(n_components=n_components, svd_solver="full")))
+    if pca_norm is not None:
+        steps.append(("pca", PCA(n_components=pca_norm, svd_solver="full")))
     steps.append(
         (
             "knn",
@@ -157,6 +223,7 @@ def tune_knn(
     if not valid_ks:
         raise ValueError(f"Không có giá trị k nào hợp lệ trong {ks} với {len(X_train)} mẫu train.")
 
+    pca_norm = _normalize_pca(pca)
     trials: list[dict] = []
     max_k = max(valid_ks)
 
@@ -167,9 +234,8 @@ def tune_knn(
             scaler = StandardScaler()
             X_tr = scaler.fit_transform(X_tr)
             X_va = scaler.transform(X_va)
-        if pca is not None:
-            n_components = int(pca) if pca >= 1 else float(pca)
-            pca_model = PCA(n_components=n_components, svd_solver="full")
+        if pca_norm is not None:
+            pca_model = PCA(n_components=pca_norm, svd_solver="full")
             X_tr = pca_model.fit_transform(X_tr)
             X_va = pca_model.transform(X_va)
 
@@ -222,6 +288,10 @@ def train_and_evaluate_feature(
     metrics: tuple[str, ...] = DEFAULT_METRICS,
 ) -> dict:
     """Tinh chỉnh trên val, fit lại trên train, lưu model .joblib và đánh giá trên test."""
+    if len(X_test) == 0:
+        raise ValueError("Tập test rỗng.")
+
+    pca_norm = _normalize_pca(pca)
     scaler_options = (False, True) if feature_name == "fusion" else (True,)
 
     if tune:
@@ -235,7 +305,7 @@ def train_and_evaluate_feature(
             weights_list=weights_list,
             metrics=metrics,
             scaler_options=scaler_options,
-            pca=pca,
+            pca=pca_norm,
             n_jobs=n_jobs,
         )
     else:
@@ -252,7 +322,7 @@ def train_and_evaluate_feature(
         weights=best_params["weights"],
         metric=best_params["metric"],
         use_scaler=best_params["use_scaler"],
-        pca=pca,
+        pca=pca_norm,
         n_jobs=n_jobs,
     )
 
@@ -264,23 +334,23 @@ def train_and_evaluate_feature(
     y_pred = pipe.predict(X_test)
     infer_ms_per_image = (time.perf_counter() - t1) * 1000.0 / len(X_test)
 
-    if pca is None:
-        run_name = f"knn_{feature_name}"
-    else:
-        pca_tag = int(round(pca * 100)) if pca < 1 else int(pca)
-        run_name = f"knn_{feature_name}_pca{pca_tag}"
+    ablation_suffix = ("" if use_clahe else "_noclahe") + ("" if use_segment else "_noseg")
+    pca_suffix = f"_{_pca_tag(pca_norm)}" if pca_norm is not None else ""
+    run_name = f"knn_{feature_name}{ablation_suffix}{pca_suffix}"
 
     models_path = Path(models_dir)
     models_path.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipe, models_path / f"{run_name}.joblib")
 
+    n_raw = int(X_train.shape[1])
+    n_after = int(pipe.named_steps["pca"].n_components_) if pca_norm is not None else n_raw
     extra: dict = {
         "classifier": "knn",
         "feature": feature_name,
-        "n_features": int(X_train.shape[1]),
+        "n_features": n_after,
         "segment": bool(use_segment),
         "clahe": bool(use_clahe),
-        "pca": pca,
+        "pca": pca_norm,
         "train_seconds": round(train_seconds, 3),
         "infer_ms_per_image": round(infer_ms_per_image, 3),
         "best_params": {
@@ -292,8 +362,9 @@ def train_and_evaluate_feature(
     }
     if best_params["val_f1_macro"] is not None:
         extra["val_f1_macro"] = round(float(best_params["val_f1_macro"]), 4)
-    if pca is not None:
-        extra["n_features_after_pca"] = int(pipe.named_steps["pca"].n_components_)
+    if pca_norm is not None:
+        extra["n_features_raw"] = n_raw
+        extra["n_features_after_pca"] = n_after
 
     return evaluate.save_eval_outputs(
         model_name=run_name,
@@ -315,12 +386,12 @@ def main() -> None:
     parser.add_argument(
         "--features",
         nargs="+",
-        default=list(DEFAULT_FEATURES),
-        choices=DEFAULT_FEATURES,
+        default=list(VALID_FEATURES),
+        choices=VALID_FEATURES,
     )
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
-    parser.add_argument("--pca", type=float, default=None)
+    parser.add_argument("--pca", type=_parse_pca_arg, default=None)
     parser.add_argument("--no-clahe", action="store_true")
     parser.add_argument("--no-segment", action="store_true")
     parser.add_argument("--no-tune", action="store_true")
