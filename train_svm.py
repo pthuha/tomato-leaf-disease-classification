@@ -1,7 +1,9 @@
 """Huấn luyện và đánh giá mô hình SVM (RBF) trên các bộ đặc trưng HSV, LBP, HOG, Fusion."""
 
 import argparse
+import os
 import time
+import zipfile
 from pathlib import Path
 from typing import Iterable
 
@@ -67,16 +69,40 @@ def load_or_extract_splits(
         }
 
     cache_path = Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
+    split_paths = {
+        s: np.asarray([f"{p.parent.name}/{p.name}" for p in splits[s][0]])
+        for s in SPLITS
+    }
     cached: dict[str, np.ndarray] = {}
     if cache_path.is_file():
-        with np.load(cache_path, allow_pickle=False) as data:
-            cached = {k: data[k].copy() for k in data.files}
-        valid = (
-            "classes" in cached
-            and cached["classes"].tolist() == list(classes)
-            and all(f"y_{s}" in cached and np.array_equal(cached[f"y_{s}"], splits[s][1]) for s in SPLITS)
-        )
-        if not valid:
+        try:
+            with np.load(cache_path, allow_pickle=False) as data:
+                files = set(data.files)
+                valid = (
+                    "classes" in files
+                    and data["classes"].tolist() == list(classes)
+                    and all(
+                        f"y_{s}" in files
+                        and f"paths_{s}" in files
+                        and np.array_equal(data[f"y_{s}"], splits[s][1])
+                        and np.array_equal(data[f"paths_{s}"], split_paths[s])
+                        for s in SPLITS
+                    )
+                )
+                if valid:
+                    missing = tuple(
+                        f for f in feature_names if not all(f"{s}_{f}" in files for s in SPLITS)
+                    )
+                    if not missing:
+                        return {
+                            split: {
+                                feat: np.asarray(data[f"{split}_{feat}"], dtype=np.float32)
+                                for feat in feature_names
+                            }
+                            for split in SPLITS
+                        }
+                    cached = {k: data[k].copy() for k in data.files}
+        except (OSError, zipfile.BadZipFile, EOFError, ValueError):
             cached = {}
 
     missing = tuple(f for f in feature_names if not all(f"{s}_{f}" in cached for s in SPLITS))
@@ -85,6 +111,7 @@ def load_or_extract_splits(
         for split in SPLITS:
             paths, labels = splits[split]
             cached[f"y_{split}"] = np.asarray(labels, dtype=np.int64)
+            cached[f"paths_{split}"] = split_paths[split]
             extracted = extract_split_features(
                 paths,
                 feature_names=missing,
@@ -96,12 +123,38 @@ def load_or_extract_splits(
             for feat in missing:
                 cached[f"{split}_{feat}"] = extracted[feat]
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(cache_path, **cached)
+        tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+        try:
+            # Mở file handle trực tiếp để np.savez không tự nối thêm đuôi .npz.
+            with open(tmp_path, "wb") as f:
+                np.savez(f, **cached)
+            os.replace(tmp_path, cache_path)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     return {
         split: {feat: np.asarray(cached[f"{split}_{feat}"], dtype=np.float32) for feat in feature_names}
         for split in SPLITS
     }
+
+
+def _fit_eval_svc(
+    X_tr: np.ndarray,
+    y_train: np.ndarray,
+    X_va: np.ndarray,
+    y_val: np.ndarray,
+    c: float,
+    gamma: str | float,
+    cw: str | None,
+    cache_size: float,
+) -> tuple[float, str | float, str | None, SVC, float, float]:
+    svc = SVC(kernel="rbf", C=c, gamma=gamma, class_weight=cw, cache_size=cache_size)
+    t0 = time.perf_counter()
+    svc.fit(X_tr, y_train)
+    train_sec = time.perf_counter() - t0
+    val_f1 = float(f1_score(y_val, svc.predict(X_va), average="macro", zero_division=0))
+    return c, gamma, cw, svc, train_sec, val_f1
 
 
 def tune_and_evaluate_svm(
@@ -121,7 +174,7 @@ def tune_and_evaluate_svm(
     use_segment: bool,
     models_dir: str | Path,
     results_dir: str | Path,
-    model_name: str | None = None,
+    n_jobs: int = -1,
     cache_size: float = 1000.0,
 ) -> dict:
     """Tune SVM (RBF) trên val theo F1-macro rồi lưu checkpoint và kết quả trên test."""
@@ -137,7 +190,8 @@ def tune_and_evaluate_svm(
     if len(y_test) == 0:
         raise ValueError("Tập test rỗng.")
 
-    run_name = model_name or f"svm_{feature}"
+    suffix = ("" if use_clahe else "_noclahe") + ("" if use_segment else "_noseg")
+    run_name = f"svm_{feature}{suffix}"
     if feature == "fusion":
         # fusion đã Block-wise L2 norm; StandardScaler sẽ làm HOG 1764d đè HSV/LBP.
         scaler = None
@@ -152,20 +206,25 @@ def tune_and_evaluate_svm(
     best_params: dict[str, object] = {}
     best_train_seconds = 0.0
 
-    for c in c_list:
-        for gamma in g_list:
-            for cw in cw_list:
-                svc = SVC(kernel="rbf", C=c, gamma=gamma, class_weight=cw, cache_size=cache_size)
-                t0 = time.perf_counter()
-                svc.fit(X_tr, y_train)
-                train_sec = time.perf_counter() - t0
-                val_f1 = f1_score(y_val, svc.predict(X_va), average="macro", zero_division=0)
-                print(f"[{run_name}] C={c}, gamma={gamma}, class_weight={cw} -> val F1-macro={val_f1:.4f} (t={train_sec:.2f}s)")
-                if val_f1 > best_val_f1:
-                    best_val_f1 = val_f1
-                    best_svc = svc
-                    best_params = {"C": c, "gamma": gamma, "class_weight": cw}
-                    best_train_seconds = train_sec
+    grid = [(c, gamma, cw) for c in c_list for gamma in g_list for cw in cw_list]
+    n_workers = min(len(grid), joblib.effective_n_jobs(n_jobs))
+    if n_workers == 1:
+        evals = (_fit_eval_svc(X_tr, y_train, X_va, y_val, c, g, cw, cache_size) for c, g, cw in grid)
+    else:
+        # Chia đều cache_size cho các worker để tránh ngốn RAM khi chạy song song.
+        worker_cache = min(cache_size, max(50.0, cache_size / n_workers))
+        evals = joblib.Parallel(n_jobs=n_workers, return_as="generator")(
+            joblib.delayed(_fit_eval_svc)(X_tr, y_train, X_va, y_val, c, g, cw, worker_cache)
+            for c, g, cw in grid
+        )
+
+    for c, gamma, cw, svc, train_sec, val_f1 in evals:
+        print(f"[{run_name}] C={c}, gamma={gamma}, class_weight={cw} -> val F1-macro={val_f1:.4f} (t={train_sec:.2f}s)")
+        if val_f1 > best_val_f1:
+            best_val_f1 = val_f1
+            best_svc = svc
+            best_params = {"C": c, "gamma": gamma, "class_weight": cw}
+            best_train_seconds = train_sec
 
     assert best_svc is not None
     best_model = best_svc if scaler is None else Pipeline([("scaler", scaler), ("svm", best_svc)])
@@ -262,6 +321,7 @@ def run_training(
             use_segment=use_segment,
             models_dir=models_dir,
             results_dir=results_dir,
+            n_jobs=n_jobs,
             cache_size=cache_size,
         )
         for feat in feat_list
