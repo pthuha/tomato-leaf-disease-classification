@@ -1,0 +1,16 @@
+                                               precision    recall  f1-score   support
+
+                      Tomato___Bacterial_spot       0.53      0.73      0.62       320
+                        Tomato___Early_blight       0.24      0.17      0.20       150
+                         Tomato___Late_blight       0.48      0.40      0.43       287
+                           Tomato___Leaf_Mold       0.52      0.24      0.33       144
+                  Tomato___Septoria_leaf_spot       0.42      0.35      0.38       267
+Tomato___Spider_mites Two-spotted_spider_mite       0.41      0.32      0.36       252
+                         Tomato___Target_Spot       0.33      0.44      0.37       212
+       Tomato___Tomato_Yellow_Leaf_Curl_Virus       0.78      0.88      0.83       805
+                 Tomato___Tomato_mosaic_virus       0.89      0.14      0.24        57
+                             Tomato___healthy       0.72      0.80      0.75       240
+
+                                     accuracy                           0.58      2734
+                                    macro avg       0.53      0.45      0.45      2734
+                                 weighted avg       0.57      0.58      0.56      2734
