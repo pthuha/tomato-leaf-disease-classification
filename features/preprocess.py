@@ -26,6 +26,9 @@ def _segment_leaf(lab: np.ndarray) -> np.ndarray:
     corner_chroma = np.hypot(corners[:, 0], corners[:, 1])
     bg_samples = corners[np.argsort(corner_chroma)[: max(1, len(corners) // 4)]]
     bg_ab = np.median(bg_samples, axis=0)
+    # Nếu cả 4 góc đều là màu lá xanh đậm (ảnh cận cảnh), giữ nguyên toàn ảnh.
+    if bg_ab[0] < -10.0 and float(np.hypot(bg_ab[0], bg_ab[1])) > 20.0:
+        return np.ones((h, w), dtype=bool)
 
     dist = np.hypot(lab[..., 1] - bg_ab[0], lab[..., 2] - bg_ab[1])
     if float(dist.max() - dist.min()) < 1e-6:

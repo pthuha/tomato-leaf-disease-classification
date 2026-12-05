@@ -23,8 +23,10 @@ HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 class TestCorePipeline(unittest.TestCase):
     def test_all_python_files_compile(self):
-        for fname in ("split_data.py", "evaluate.py"):
-            py_compile.compile(str(ROOT / fname), doraise=True)
+        py_files = sorted(ROOT.glob("*.py")) + sorted((ROOT / "features").glob("*.py"))
+        self.assertTrue(py_files)
+        for path in py_files:
+            py_compile.compile(str(path), doraise=True)
 
     def test_split_notebook_valid_json_and_syntax(self):
         nb_path = ROOT / "notebooks" / "split_data.ipynb"
@@ -223,20 +225,59 @@ class TestCorePipeline(unittest.TestCase):
                     "pca": None,
                     "train_seconds": np.float32(1.5),
                     "infer_ms_per_image": 0.4,
+                    "accuracy": 0.99,
+                    "model": "should_not_override",
                 },
             )
             self.assertEqual(record["model"], "rf_fusion")
+            self.assertAlmostEqual(record["accuracy"], 0.75)
             self.assertTrue((res_dir / "rf_fusion_metrics.json").is_file())
             self.assertTrue((res_dir / "rf_fusion_report.txt").is_file())
             self.assertTrue((res_dir / "rf_fusion_cm.png").is_file())
 
+            (res_dir / "unnamed_metrics.json").write_text(
+                json.dumps({"accuracy": 0.5, "f1_macro": 0.5}), encoding="utf-8"
+            )
             rows = evaluate.compare_models(res_dir)
-            self.assertEqual(len(rows), 1)
+            self.assertEqual(len(rows), 2)
             self.assertEqual(rows[0]["n_features"], 1849)
             self.assertIs(rows[0]["segment"], True)
             self.assertTrue((res_dir / "comparison.csv").is_file())
             self.assertTrue((res_dir / "comparison.png").is_file())
             self.assertEqual(matplotlib.get_backend(), backend_before)
+
+    @unittest.skipUnless(
+        all(
+            importlib.util.find_spec(pkg) is not None
+            for pkg in ("numpy", "PIL", "scipy", "skimage", "joblib", "tqdm")
+        ),
+        "Thiếu thư viện trích xuất đặc trưng",
+    )
+    def test_full_feature_pipeline_parallel(self):
+        import numpy as np
+        from PIL import Image
+        from features.loader import extract_split_features, load_split_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            arr = np.full((64, 64, 3), 180, dtype=np.uint8)
+            arr[12:52, 12:52] = (50, 140, 55)
+            for sp in ("train", "val", "test"):
+                for cls in ("Tomato___A", "Tomato___B"):
+                    d = root / sp / cls
+                    d.mkdir(parents=True)
+                    Image.fromarray(arr).save(d / "0.jpg")
+
+            classes, splits = load_split_paths(root)
+            self.assertEqual(classes, ["Tomato___A", "Tomato___B"])
+            paths, _ = splits["train"]
+
+            par = extract_split_features(paths, n_jobs=2, desc="test_par")
+            seq = extract_split_features(paths, n_jobs=1, desc="test_seq")
+            for name, dim in (("hsv", 57), ("lbp", 28), ("hog", 1764), ("fusion", 1849)):
+                self.assertEqual(par[name].shape, (2, dim))
+                self.assertTrue(np.isfinite(par[name]).all())
+                self.assertTrue(np.array_equal(par[name], seq[name]))
 
 
 if __name__ == "__main__":

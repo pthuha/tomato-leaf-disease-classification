@@ -79,7 +79,7 @@ def save_eval_outputs(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     metrics, report, cm = compute_metrics(y_true, y_pred, class_names=class_names)
-    record = {"model": model_name, **metrics, **(extra or {})}
+    record = {**(extra or {}), "model": model_name, **metrics}
 
     (out_dir / f"{model_name}_metrics.json").write_text(
         json.dumps(record, indent=2, ensure_ascii=False, default=_json_default),
@@ -158,7 +158,7 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         from matplotlib.figure import Figure
         import numpy as np
 
-        names = [r["model"] for r in rows]
+        names = [str(r.get("model", "")) for r in rows]
         accs = [float(r.get("accuracy", 0.0)) for r in rows]
         f1s = [float(r.get("f1_macro", 0.0)) for r in rows]
         y = np.arange(len(names))
