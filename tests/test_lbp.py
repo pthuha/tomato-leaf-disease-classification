@@ -70,9 +70,16 @@ class TestLBP(unittest.TestCase):
         from features.lbp import extract_lbp
 
         img = np.zeros((128, 128, 3), dtype=np.float32)
-        bad_mask = np.ones((64, 64), dtype=bool)
+        mask = np.ones((128, 128), dtype=bool)
         with self.assertRaises(ValueError):
-            extract_lbp(img, bad_mask)
+            extract_lbp(img, np.ones((64, 64), dtype=bool))
+        with self.assertRaises(ValueError):
+            extract_lbp(np.zeros((0, 0, 3), dtype=np.float32), np.zeros((0, 0), dtype=bool))
+        for bad_val in (np.nan, np.inf):
+            bad_img = img.copy()
+            bad_img[10, 10, 0] = bad_val
+            with self.assertRaises(ValueError):
+                extract_lbp(bad_img, mask)
 
 
 if __name__ == "__main__":

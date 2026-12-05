@@ -113,6 +113,14 @@ class TestTV1Features(unittest.TestCase):
             self.assertFalse(bool(corner_mask[120, 4]))
             self.assertFalse(bool(corner_mask[120, 123]))
 
+            # 5. Lá xanh cận cảnh phủ kín cả 4 góc -> fallback toàn ảnh True thay vì đảo ngược lá/nền.
+            closeup_arr = np.full((128, 128, 3), (50, 135, 50), dtype=np.uint8)
+            closeup_arr[40:88, 40:88] = (120, 95, 45)
+            _, closeup_mask = preprocess_image(
+                self._save_img(tmp_path / "closeup.png", closeup_arr), use_clahe=False
+            )
+            self.assertTrue(bool(closeup_mask.all()))
+
     def test_extract_hsv_shape_norm_and_edge_cases(self):
         import numpy as np
 

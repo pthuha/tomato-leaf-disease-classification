@@ -6,7 +6,12 @@ LBP_SCALES = ((8, 1), (16, 2))
 
 
 def extract_lbp(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    gray = np.clip(rgb2gray(rgb) * 255.0, 0, 255).astype(np.uint8)
+    rgb_arr = np.asarray(rgb, dtype=np.float32)
+    if rgb_arr.ndim != 3 or rgb_arr.shape[2] != 3 or rgb_arr.size == 0:
+        raise ValueError(f"Kỳ vọng rgb shape (H, W, 3) khác rỗng, nhận {rgb_arr.shape}")
+    if not np.isfinite(rgb_arr).all():
+        raise ValueError("Ảnh rgb chứa NaN hoặc Inf.")
+    gray = np.clip(rgb2gray(rgb_arr) * 255.0, 0, 255).astype(np.uint8)
     leaf_mask = np.asarray(mask, dtype=bool)
     if leaf_mask.shape != gray.shape:
         raise ValueError(
