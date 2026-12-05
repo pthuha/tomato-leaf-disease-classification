@@ -1,0 +1,21 @@
+{
+  "classifier": "svm",
+  "feature": "hsv",
+  "n_features": 57,
+  "segment": true,
+  "clahe": true,
+  "pca": null,
+  "train_seconds": 4.52,
+  "infer_ms_per_image": 0.474,
+  "C": 10.0,
+  "gamma": "scale",
+  "class_weight": null,
+  "scaler": "StandardScaler",
+  "val_f1_macro": 0.8813,
+  "model": "svm_hsv",
+  "accuracy": 0.8990490124359912,
+  "precision_macro": 0.884848716760579,
+  "recall_macro": 0.8705554599101026,
+  "f1_macro": 0.8771436795004988,
+  "f1_weighted": 0.8982160533054012
+}
