@@ -1,0 +1,16 @@
+{
+  "classifier": "rf",
+  "feature": "lbp",
+  "n_features": 28,
+  "segment": true,
+  "clahe": true,
+  "pca": null,
+  "train_seconds": 10.025,
+  "infer_ms_per_image": 0.0361,
+  "model": "rf_lbp",
+  "accuracy": 0.6477688368690563,
+  "precision_macro": 0.5920296955105429,
+  "recall_macro": 0.5069692561500448,
+  "f1_macro": 0.5127530118200818,
+  "f1_weighted": 0.6268527941004118
+}
