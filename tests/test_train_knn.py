@@ -397,5 +397,19 @@ class TestTrainKNN(unittest.TestCase):
         self.assertEqual(train_knn._pca_tag(0.995), "pca99p5")
 
 
+class TestExpKNNNotebook(unittest.TestCase):
+    def test_exp_knn_notebook_valid_json_and_syntax(self):
+        nb_path = ROOT / "notebooks" / "exp_knn.ipynb"
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        ids = [c.get("id") for c in nb["cells"]]
+        self.assertTrue(all(isinstance(cid, str) and cid for cid in ids))
+        self.assertEqual(len(ids), len(set(ids)))
+        code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+        self.assertGreaterEqual(len(code_cells), 6)
+        for i, cell in enumerate(code_cells):
+            compile("".join(cell["source"]), f"{nb_path.name}#cell{i}", "exec")
+
+
 if __name__ == "__main__":
     unittest.main()
