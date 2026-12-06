@@ -113,9 +113,27 @@ def load_or_extract_splits(
             _, labels = splits[split]
             cached[f"y_{split}"] = np.asarray(labels, dtype=np.int64)
             cached[f"paths_{split}"] = split_paths[split]
-        if "fusion" in missing and all(
-            f"{s}_{b}" in cached for s in SPLITS for b in BASE_FEATURES
-        ):
+        cached_bases = {b for b in BASE_FEATURES if all(f"{s}_{b}" in cached for s in SPLITS)}
+        fuse_from_cache = (
+            "fusion" in missing
+            and bool(cached_bases)
+            and set(BASE_FEATURES).issubset(cached_bases | set(missing))
+        )
+        to_extract = tuple(f for f in missing if f != "fusion") if fuse_from_cache else missing
+        if to_extract:
+            for split in SPLITS:
+                paths, _ = splits[split]
+                extracted = extract_split_features(
+                    paths,
+                    feature_names=to_extract,
+                    use_clahe=use_clahe,
+                    use_segment=use_segment,
+                    n_jobs=n_jobs,
+                    desc=f"{split} ({','.join(to_extract)})",
+                )
+                for feat in to_extract:
+                    cached[f"{split}_{feat}"] = extracted[feat]
+        if fuse_from_cache:
             for split in SPLITS:
                 cached[f"{split}_fusion"] = np.vstack(
                     [
@@ -125,20 +143,6 @@ def load_or_extract_splits(
                         )
                     ]
                 ).astype(np.float32, copy=False)
-            missing = tuple(f for f in missing if f != "fusion")
-        if missing:
-            for split in SPLITS:
-                paths, _ = splits[split]
-                extracted = extract_split_features(
-                    paths,
-                    feature_names=missing,
-                    use_clahe=use_clahe,
-                    use_segment=use_segment,
-                    n_jobs=n_jobs,
-                    desc=f"{split} ({','.join(missing)})",
-                )
-                for feat in missing:
-                    cached[f"{split}_{feat}"] = extracted[feat]
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         try:
@@ -209,7 +213,7 @@ def _validate_grid(
             valid_g.append(float(g))
     if any(cw is not None and cw != "balanced" for cw in cw_list):
         raise ValueError(f"class_weights chỉ nhận None hoặc 'balanced', nhận: {cw_list}")
-    return valid_c, valid_g, cw_list
+    return list(dict.fromkeys(valid_c)), list(dict.fromkeys(valid_g)), list(dict.fromkeys(cw_list))
 
 
 def tune_svm(
@@ -294,7 +298,6 @@ def tune_and_evaluate_svm(
 
     if single_combo:
         best_params = {"C": c_list[0], "gamma": g_list[0], "class_weight": cw_list[0]}
-        trials: list[dict[str, object]] = []
     else:
         best_params, trials = tune_svm(
             X_train,
@@ -318,12 +321,9 @@ def tune_and_evaluate_svm(
         class_weight=best_params["class_weight"],
         cache_size=cache_size,
     )
-    if use_scaler:
-        scaler = StandardScaler()
-        best_model = Pipeline([("scaler", scaler), ("svm", final_svc)])
-    else:
-        scaler = None
-        best_model = final_svc
+    best_model = (
+        Pipeline([("scaler", StandardScaler()), ("svm", final_svc)]) if use_scaler else final_svc
+    )
 
     t0 = time.perf_counter()
     best_model.fit(X_train, y_train)
@@ -400,6 +400,7 @@ def run_training(
     feat_list = tuple(dict.fromkeys(features))
     if not feat_list or any(f not in VALID_FEATURES for f in feat_list):
         raise ValueError(f"features phải thuộc {VALID_FEATURES}, nhận: {feat_list}")
+    c_list, g_list, cw_list = _validate_grid(c_values, gamma_values, class_weights)
 
     classes, splits = load_split_paths(data_dir)
     feats_by_split = load_or_extract_splits(
@@ -425,9 +426,9 @@ def run_training(
             feats_by_split["test"][feat],
             y_test,
             classes,
-            c_values=c_values,
-            gamma_values=gamma_values,
-            class_weights=class_weights,
+            c_values=c_list,
+            gamma_values=g_list,
+            class_weights=cw_list,
             use_clahe=use_clahe,
             use_segment=use_segment,
             models_dir=models_dir,

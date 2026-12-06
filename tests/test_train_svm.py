@@ -111,12 +111,35 @@ class TestTrainSVM(unittest.TestCase):
                     models_dir=models_dir,
                     results_dir=results_dir,
                     cache_dir=cache_dir,
-                    c_values=(1.0,),
+                    c_values=(1.0, 1),
                     gamma_values=("scale",),
                     class_weights=(None,),
                     n_jobs=1,
                 )
             self.assertEqual(len(cached_records), 4)
+
+            with patch.object(
+                train_svm,
+                "load_split_paths",
+                side_effect=AssertionError("should validate grid first"),
+            ):
+                with self.assertRaises(ValueError):
+                    train_svm.run_training(tmp_path / "missing", c_values=(0.0,))
+                with self.assertRaises(ValueError):
+                    train_svm.run_training(tmp_path / "missing", class_weights=("none",))
+
+            gen_records = train_svm.run_training(
+                data_dir,
+                features=("hsv", "lbp"),
+                models_dir=models_dir,
+                results_dir=results_dir,
+                cache_dir=cache_dir,
+                c_values=(c for c in (1.0,)),
+                gamma_values=(g for g in ("scale",)),
+                class_weights=(cw for cw in (None,)),
+                n_jobs=1,
+            )
+            self.assertEqual(len(gen_records), 2)
 
     def test_partial_cache_and_stale_cache_invalidation(self):
         import train_svm
@@ -225,13 +248,40 @@ class TestTrainSVM(unittest.TestCase):
             self.assertEqual(out_new["train"]["hsv"].shape, (7, 57))
             self.assertEqual(out_new["test"]["lbp"].shape, (7, 28))
 
-            # Khi hsv/lbp/hog đã nằm trong cache, yêu cầu fusion phải ghép từ cache chứ không trích lại ảnh.
+            # Đã cache hsv/lbp -> gọi (hog, fusion) chỉ trích hog rồi tự ghép fusion; đủ 3 cơ sở thì ghép không cần trích.
             import numpy as np
             from features.fusion import fuse_features
 
-            out_hog = train_svm.load_or_extract_splits(
-                new_classes, new_splits, ("hog",), n_jobs=1, cache_dir=cache_dir
+            seen_partial_fusion = []
+            with patch.object(
+                train_svm,
+                "extract_split_features",
+                side_effect=lambda *a, **kw: (
+                    seen_partial_fusion.append(kw.get("feature_names")),
+                    orig_extract(*a, **kw),
+                )[1],
+            ):
+                out_pf = train_svm.load_or_extract_splits(
+                    new_classes, new_splits, ("hog", "fusion"), n_jobs=1, cache_dir=cache_dir
+                )
+            self.assertEqual(seen_partial_fusion, [("hog",), ("hog",), ("hog",)])
+            self.assertEqual(out_pf["train"]["fusion"].shape, (7, 1849))
+            self.assertTrue(
+                np.allclose(
+                    out_pf["train"]["fusion"][0],
+                    fuse_features(
+                        out_new["train"]["hsv"][0],
+                        out_new["train"]["lbp"][0],
+                        out_pf["train"]["hog"][0],
+                    ),
+                )
             )
+            with train_svm.np.load(cache_path, allow_pickle=False) as z:
+                self.assertIn("train_fusion", z.files)
+                stripped = {k: z[k].copy() for k in z.files if not k.endswith("_fusion")}
+            with open(cache_path, "wb") as f:
+                train_svm.np.savez(f, **stripped)
+
             with patch.object(
                 train_svm,
                 "extract_split_features",
@@ -247,7 +297,7 @@ class TestTrainSVM(unittest.TestCase):
                     fuse_features(
                         out_new["train"]["hsv"][0],
                         out_new["train"]["lbp"][0],
-                        out_hog["train"]["hog"][0],
+                        out_pf["train"]["hog"][0],
                     ),
                 )
             )
@@ -423,7 +473,7 @@ class TestTrainSVM(unittest.TestCase):
                     X_te,
                     y_te,
                     classes,
-                    c_values=(1.0,),
+                    c_values=(1.0, 1),
                     gamma_values=("scale",),
                     class_weights=(None,),
                     use_clahe=True,
@@ -467,6 +517,12 @@ class TestTrainSVM(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 train_svm._validate_grid(**kw)
+        self.assertEqual(
+            train_svm._validate_grid(
+                (10, 10.0, 1.0, 1), ("scale", 0.1, 0.1, "scale"), (None, "balanced", None)
+            ),
+            ([10.0, 1.0], ["scale", 0.1], [None, "balanced"]),
+        )
 
     def test_cli_arg_parsers(self):
         import train_svm
