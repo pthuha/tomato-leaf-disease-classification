@@ -1,0 +1,21 @@
+{
+  "classifier": "svm",
+  "feature": "fusion",
+  "n_features": 1849,
+  "segment": true,
+  "clahe": true,
+  "pca": null,
+  "train_seconds": 109.89,
+  "infer_ms_per_image": 12.015,
+  "C": 10.0,
+  "gamma": "scale",
+  "class_weight": "balanced",
+  "scaler": null,
+  "val_f1_macro": 0.911,
+  "model": "svm_fusion",
+  "accuracy": 0.9297732260424286,
+  "precision_macro": 0.9141594397162015,
+  "recall_macro": 0.903118906820693,
+  "f1_macro": 0.9082121372935935,
+  "f1_weighted": 0.9293201572848198
+}

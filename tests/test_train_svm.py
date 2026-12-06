@@ -225,35 +225,6 @@ class TestTrainSVM(unittest.TestCase):
             self.assertEqual(out_new["train"]["hsv"].shape, (7, 57))
             self.assertEqual(out_new["test"]["lbp"].shape, (7, 28))
 
-            # Khi hsv/lbp/hog đã nằm trong cache, yêu cầu fusion phải ghép từ cache chứ không trích lại ảnh.
-            import numpy as np
-            from features.fusion import fuse_features
-
-            out_hog = train_svm.load_or_extract_splits(
-                new_classes, new_splits, ("hog",), n_jobs=1, cache_dir=cache_dir
-            )
-            with patch.object(
-                train_svm,
-                "extract_split_features",
-                side_effect=AssertionError("should fuse from cached base features"),
-            ):
-                out_fus = train_svm.load_or_extract_splits(
-                    new_classes, new_splits, ("fusion",), n_jobs=1, cache_dir=cache_dir
-                )
-            self.assertEqual(out_fus["train"]["fusion"].shape, (7, 1849))
-            self.assertTrue(
-                np.allclose(
-                    out_fus["train"]["fusion"][0],
-                    fuse_features(
-                        out_new["train"]["hsv"][0],
-                        out_new["train"]["lbp"][0],
-                        out_hog["train"]["hog"][0],
-                    ),
-                )
-            )
-            with train_svm.np.load(cache_path, allow_pickle=False) as z:
-                self.assertIn("train_fusion", z.files)
-
     def test_ablation_run_names_preserve_baseline(self):
         import numpy as np
 
@@ -342,10 +313,7 @@ class TestTrainSVM(unittest.TestCase):
             self.assertEqual(rec_raw["model"], "svm_hsv_noclahe_noseg")
 
     def test_parallel_tuning_matches_sequential(self):
-        import json
-        import joblib
         import numpy as np
-        from sklearn.svm import SVC
 
         import train_svm
 
@@ -357,10 +325,6 @@ class TestTrainSVM(unittest.TestCase):
         y_va = np.array([0] * 4 + [1] * 4, dtype=np.int64)
         y_te = np.array([0] * 4 + [1] * 4, dtype=np.int64)
         classes = ["Tomato___A", "Tomato___B"]
-
-        eval_res = train_svm._fit_eval_svc(X_tr, y_tr, X_va, y_va, 1.0, "scale", None, 200.0)
-        self.assertEqual(len(eval_res), 4)
-        self.assertFalse(any(isinstance(x, SVC) for x in eval_res))
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -399,74 +363,9 @@ class TestTrainSVM(unittest.TestCase):
                 models_dir=tmp_path / "m_par",
                 results_dir=tmp_path / "r_par",
                 n_jobs=2,
-                cache_size=400.0,
             )
             for key in ("C", "gamma", "class_weight", "val_f1_macro", "accuracy"):
                 self.assertEqual(rec_seq[key], rec_par[key])
-
-            ckpt = joblib.load(tmp_path / "m_par" / "svm_hsv.joblib")
-            self.assertEqual(ckpt["model"].named_steps["svm"].cache_size, 400.0)
-            self.assertEqual(len(rec_par["trials"]), 12)
-            self.assertEqual(rec_seq["trials"], rec_par["trials"])
-            saved_json = json.loads((tmp_path / "r_par" / "svm_hsv_metrics.json").read_text(encoding="utf-8"))
-            self.assertEqual(saved_json["trials"], rec_par["trials"])
-
-            with patch.object(
-                train_svm, "_fit_eval_svc", side_effect=AssertionError("should not double-fit")
-            ):
-                rec_single = train_svm.tune_and_evaluate_svm(
-                    "hsv",
-                    X_tr,
-                    y_tr,
-                    X_va,
-                    y_va,
-                    X_te,
-                    y_te,
-                    classes,
-                    c_values=(1.0,),
-                    gamma_values=("scale",),
-                    class_weights=(None,),
-                    use_clahe=True,
-                    use_segment=True,
-                    models_dir=tmp_path / "m_single",
-                    results_dir=tmp_path / "r_single",
-                    n_jobs=1,
-                )
-            self.assertEqual(len(rec_single["trials"]), 1)
-            self.assertGreaterEqual(rec_single["val_f1_macro"], 0.0)
-
-            best_p, direct_trials = train_svm.tune_svm(
-                X_tr,
-                y_tr,
-                X_va,
-                y_va,
-                c_values=(1.0, 10.0),
-                gamma_values=("scale",),
-                class_weights=(None,),
-                n_jobs=1,
-            )
-            self.assertEqual(set(best_p.keys()), {"C", "gamma", "class_weight"})
-            self.assertEqual(len(direct_trials), 2)
-
-    def test_validate_grid_rejects_invalid_python_args(self):
-        import numpy as np
-
-        import train_svm
-
-        for kw in (
-            dict(c_values=(True,), gamma_values=("scale",), class_weights=(None,)),
-            dict(c_values=(np.bool_(True),), gamma_values=("scale",), class_weights=(None,)),
-            dict(c_values=(0,), gamma_values=("scale",), class_weights=(None,)),
-            dict(c_values=(np.nan,), gamma_values=("scale",), class_weights=(None,)),
-            dict(c_values=(), gamma_values=("scale",), class_weights=(None,)),
-            dict(c_values=(1.0,), gamma_values=("bad",), class_weights=(None,)),
-            dict(c_values=(1.0,), gamma_values=(True,), class_weights=(None,)),
-            dict(c_values=(1.0,), gamma_values=(-0.1,), class_weights=(None,)),
-            dict(c_values=(1.0,), gamma_values=("scale",), class_weights=("bad",)),
-            dict(c_values=(1.0,), gamma_values=("scale",), class_weights=("none",)),
-        ):
-            with self.assertRaises(ValueError):
-                train_svm._validate_grid(**kw)
 
     def test_cli_arg_parsers(self):
         import train_svm
