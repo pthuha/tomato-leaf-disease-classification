@@ -587,6 +587,17 @@ class TestExpSVMNotebook(unittest.TestCase):
                 clean_lines.append(line)
             compile("\n".join(clean_lines), f"{nb_path.name}#cell{i}", "exec")
 
+        all_code = "\n".join("".join(c["source"]) for c in code_cells)
+        self.assertIn('W2_RESULTS_PATH = f"{PROJECT_PATH}/results"', all_code)
+        self.assertIn('RESULTS_PATH = f"{PROJECT_PATH}/results/results_exp_svm"', all_code)
+        self.assertIn('Path(W2_RESULTS_PATH) / f"svm_{feat}_metrics.json"', all_code)
+        self.assertNotIn("svm-cell-04", ids)
+        self.assertNotIn("svm-cell-05", ids)
+        self.assertNotIn('os.listdir("/kaggle/input")', all_code)
+        self.assertNotIn("%cd /kaggle/working/", all_code)
+        for dead in ("shutil", "EXP_FIG_PATH", "BRANCH", "short_names", "metrics_fus"):
+            self.assertNotIn(dead, all_code)
+
 
 if __name__ == "__main__":
     unittest.main()
