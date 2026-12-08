@@ -188,6 +188,23 @@ class TestCorePipeline(unittest.TestCase):
             self.assertEqual(csv_rows[0]["feature"], "fusion")
             self.assertEqual(csv_rows[0]["n_features"], "1849")
 
+            # Bản ablation/PCA bị lọc ra khi bật baseline_only=True.
+            (res_dir / "knn_fusion_pca95_metrics.json").write_text(
+                json.dumps(
+                    {
+                        "model": "knn_fusion_pca95",
+                        "segment": True,
+                        "clahe": True,
+                        "pca": 0.95,
+                        "accuracy": 0.99,
+                        "f1_macro": 0.99,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            filtered = evaluate.compare_models(res_dir, baseline_only=True)
+            self.assertEqual([r["model"] for r in filtered], ["svm_fusion", "rf_lbp", "knn_hsv"])
+
     @unittest.skipUnless(HAS_SKLEARN, "Thiếu scikit-learn")
     def test_compute_metrics(self):
         metrics, report, cm = evaluate.compute_metrics([0, 1, 1, 0], [0, 1, 0, 0], ["A", "B"])

@@ -10,18 +10,20 @@ def extract_hog(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
     rgb_arr = np.asarray(rgb, dtype=np.float32)
     mask_arr = np.asarray(mask, dtype=bool)
 
-    if rgb_arr.ndim != 3 or rgb_arr.shape[2] != 3:
-        raise ValueError(f"Kỳ vọng rgb shape (H, W, 3), nhận được {rgb_arr.shape}")
+    if rgb_arr.ndim != 3 or rgb_arr.shape[2] != 3 or rgb_arr.size == 0:
+        raise ValueError(f"Kỳ vọng rgb shape (H, W, 3) khác rỗng, nhận được {rgb_arr.shape}")
 
     if mask_arr.shape != rgb_arr.shape[:2]:
         raise ValueError(
-		f"mask shape {mask_arr.shape} không khớp rgb {rgb_arr.shape[:2]}"
-	)
+            f"mask shape {mask_arr.shape} không khớp rgb {rgb_arr.shape[:2]}"
+        )
 
     gray = rgb2gray(rgb_arr).astype(np.float32)
 
     # Dùng np.where thay vì gray * mask để nền lỗi NaN (nếu có) vẫn thành 0.0 sạch.
     gray_masked = np.where(mask_arr, gray, 0.0)
+    if not np.isfinite(gray_masked).all():
+        raise ValueError("Ảnh vùng lá chứa NaN hoặc Inf.")
 
     feat = hog(
         gray_masked,

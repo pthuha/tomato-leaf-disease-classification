@@ -1,9 +1,7 @@
 """Huấn luyện và đánh giá mô hình SVM (RBF) trên các bộ đặc trưng HSV, LBP, HOG, Fusion."""
 
 import argparse
-import os
 import time
-import zipfile
 from pathlib import Path
 from typing import Iterable
 
@@ -15,10 +13,13 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
 import evaluate
-from features.fusion import fuse_features
-from features.loader import BASE_FEATURES, VALID_FEATURES, extract_split_features, load_split_paths
-
-SPLITS = ("train", "val", "test")
+from features.loader import (
+    SPLITS,
+    VALID_FEATURES,
+    extract_split_features,
+    load_or_extract_cached,
+    load_split_paths,
+)
 
 
 def _positive_float(value: str) -> float:
@@ -56,108 +57,21 @@ def load_or_extract_splits(
     cache_dir: str | Path | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Đọc từ cache .npz (nếu khớp nhãn/lớp) hoặc trích đặc trưng 1 lần mỗi split."""
-    if cache_dir is None:
-        return {
-            split: extract_split_features(
-                splits[split][0],
-                feature_names=feature_names,
-                use_clahe=use_clahe,
-                use_segment=use_segment,
-                n_jobs=n_jobs,
-                desc=f"{split} ({','.join(feature_names)})",
-            )
-            for split in SPLITS
-        }
-
-    cache_path = Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
-    split_paths = {
-        s: np.asarray([f"{p.parent.name}/{p.name}" for p in splits[s][0]])
-        for s in SPLITS
-    }
-    cached: dict[str, np.ndarray] = {}
-    if cache_path.is_file():
-        try:
-            with np.load(cache_path, allow_pickle=False) as data:
-                files = set(data.files)
-                valid = (
-                    "classes" in files
-                    and data["classes"].tolist() == list(classes)
-                    and all(
-                        f"y_{s}" in files
-                        and f"paths_{s}" in files
-                        and np.array_equal(data[f"y_{s}"], splits[s][1])
-                        and np.array_equal(data[f"paths_{s}"], split_paths[s])
-                        for s in SPLITS
-                    )
-                )
-                if valid:
-                    missing = tuple(
-                        f for f in feature_names if not all(f"{s}_{f}" in files for s in SPLITS)
-                    )
-                    if not missing:
-                        return {
-                            split: {
-                                feat: np.asarray(data[f"{split}_{feat}"], dtype=np.float32)
-                                for feat in feature_names
-                            }
-                            for split in SPLITS
-                        }
-                    cached = {k: data[k].copy() for k in data.files}
-        except (OSError, zipfile.BadZipFile, EOFError, ValueError):
-            cached = {}
-
-    missing = tuple(f for f in feature_names if not all(f"{s}_{f}" in cached for s in SPLITS))
-    if missing:
-        cached["classes"] = np.asarray(classes)
-        for split in SPLITS:
-            _, labels = splits[split]
-            cached[f"y_{split}"] = np.asarray(labels, dtype=np.int64)
-            cached[f"paths_{split}"] = split_paths[split]
-        cached_bases = {b for b in BASE_FEATURES if all(f"{s}_{b}" in cached for s in SPLITS)}
-        fuse_from_cache = (
-            "fusion" in missing
-            and bool(cached_bases)
-            and set(BASE_FEATURES).issubset(cached_bases | set(missing))
-        )
-        to_extract = tuple(f for f in missing if f != "fusion") if fuse_from_cache else missing
-        if to_extract:
-            for split in SPLITS:
-                paths, _ = splits[split]
-                extracted = extract_split_features(
-                    paths,
-                    feature_names=to_extract,
-                    use_clahe=use_clahe,
-                    use_segment=use_segment,
-                    n_jobs=n_jobs,
-                    desc=f"{split} ({','.join(to_extract)})",
-                )
-                for feat in to_extract:
-                    cached[f"{split}_{feat}"] = extracted[feat]
-        if fuse_from_cache:
-            for split in SPLITS:
-                cached[f"{split}_fusion"] = np.vstack(
-                    [
-                        fuse_features(h, l, g)
-                        for h, l, g in zip(
-                            cached[f"{split}_hsv"], cached[f"{split}_lbp"], cached[f"{split}_hog"]
-                        )
-                    ]
-                ).astype(np.float32, copy=False)
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
-        try:
-            # Mở file handle trực tiếp để np.savez không tự nối thêm đuôi .npz.
-            with open(tmp_path, "wb") as f:
-                np.savez(f, **cached)
-            os.replace(tmp_path, cache_path)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
-
-    return {
-        split: {feat: np.asarray(cached[f"{split}_{feat}"], dtype=np.float32) for feat in feature_names}
-        for split in SPLITS
-    }
+    cache_path = (
+        Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
+        if cache_dir is not None
+        else None
+    )
+    return load_or_extract_cached(
+        classes,
+        splits,
+        feature_names=feature_names,
+        cache_path=cache_path,
+        use_clahe=use_clahe,
+        use_segment=use_segment,
+        n_jobs=n_jobs,
+        extract_fn=extract_split_features,
+    )
 
 
 def _fit_eval_svc(

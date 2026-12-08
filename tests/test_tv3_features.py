@@ -58,6 +58,8 @@ class TestTV3Features(unittest.TestCase):
         with self.assertRaises(ValueError):
             extract_hog(np.zeros((128, 128), dtype=np.float32), mask)
         with self.assertRaises(ValueError):
+            extract_hog(np.zeros((0, 0, 3), dtype=np.float32), np.zeros((0, 0), dtype=bool))
+        with self.assertRaises(ValueError):
             extract_hog(rgb, np.ones((64, 64), dtype=bool))
 
     def test_load_split_paths_and_validation(self):
