@@ -119,7 +119,9 @@ def save_eval_outputs(
     return record
 
 
-def compare_models(results_dir: str | Path = "results") -> list[dict]:
+def compare_models(
+    results_dir: str | Path = "results", baseline_only: bool = False
+) -> list[dict]:
     """Đọc các file *_metrics.json, xuất comparison.csv và biểu đồ so sánh."""
     out_dir = Path(results_dir)
     metric_files = sorted(out_dir.glob("*_metrics.json"))
@@ -127,6 +129,16 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
         raise FileNotFoundError(f"Không tìm thấy file *_metrics.json trong {out_dir}")
 
     rows = [json.loads(p.read_text(encoding="utf-8")) for p in metric_files]
+    if baseline_only:
+        rows = [
+            r
+            for r in rows
+            if r.get("segment") is True and r.get("clahe") is True and r.get("pca") is None
+        ]
+        if not rows:
+            raise FileNotFoundError(
+                f"Không tìm thấy file baseline (segment=True, clahe=True, pca=None) trong {out_dir}"
+            )
     rows.sort(key=lambda r: float(r.get("f1_macro", 0.0)), reverse=True)
 
     csv_path = out_dir / "comparison.csv"
@@ -188,8 +200,13 @@ def compare_models(results_dir: str | Path = "results") -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tổng hợp kết quả so sánh các model.")
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
+    parser.add_argument(
+        "--baseline-only",
+        action="store_true",
+        help="Chỉ giữ cấu hình chuẩn (segment=True, clahe=True, pca=None), bỏ các bản ablation/PCA.",
+    )
     args = parser.parse_args()
-    compare_models(args.results_dir)
+    compare_models(args.results_dir, baseline_only=args.baseline_only)
 
 
 if __name__ == "__main__":

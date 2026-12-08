@@ -1,7 +1,5 @@
 import argparse
-import os
 import time
-import zipfile
 from pathlib import Path
 
 import joblib
@@ -13,12 +11,17 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import evaluate
-from features.loader import VALID_FEATURES, extract_split_features, load_split_paths
+from features.loader import (
+    SPLITS,
+    VALID_FEATURES,
+    extract_split_features,
+    load_or_extract_cached,
+    load_split_paths,
+)
 
 DEFAULT_KS = (3, 5, 7, 9)
 DEFAULT_WEIGHTS = ("uniform", "distance")
 DEFAULT_METRICS = ("euclidean", "manhattan", "cosine")
-SPLITS = ("train", "val", "test")
 
 
 def _normalize_pca(pca: float | int | None) -> float | int | None:
@@ -64,91 +67,18 @@ def load_or_extract_features(
     n_jobs: int = -1,
 ) -> tuple[list[str], dict[str, dict[str, np.ndarray]], dict[str, np.ndarray]]:
     """Đọc đặc trưng từ cache .npz nếu khớp dataset/cấu hình, hoặc trích bù qua loader."""
-    features = tuple(dict.fromkeys(feature_names))
-    if not features or any(f not in VALID_FEATURES for f in features):
-        raise ValueError(f"feature_names phải thuộc {VALID_FEATURES}, nhận: {features}")
-
     class_names, splits = load_split_paths(data_dir)
-    labels_by_split = {s: splits[s][1] for s in SPLITS}
-    split_paths = {
-        s: np.asarray([f"{p.parent.name}/{p.name}" for p in splits[s][0]])
-        for s in SPLITS
-    }
-
-    cache_file = Path(cache_path) if cache_path is not None else None
-    cached_payload: dict[str, np.ndarray] = {}
-
-    if cache_file is not None and cache_file.is_file():
-        try:
-            with np.load(cache_file, allow_pickle=False) as npz:
-                files = set(npz.files)
-                valid = (
-                    "class_names" in files
-                    and "use_clahe" in files
-                    and "use_segment" in files
-                    and [str(c) for c in npz["class_names"].tolist()] == list(class_names)
-                    and bool(npz["use_clahe"]) == bool(use_clahe)
-                    and bool(npz["use_segment"]) == bool(use_segment)
-                    and all(
-                        f"y_{s}" in files
-                        and f"paths_{s}" in files
-                        and np.array_equal(npz[f"y_{s}"], labels_by_split[s])
-                        and np.array_equal(npz[f"paths_{s}"], split_paths[s])
-                        for s in SPLITS
-                    )
-                )
-                if valid:
-                    missing = tuple(
-                        f for f in features if not all(f"{s}_{f}" in files for s in SPLITS)
-                    )
-                    if not missing:
-                        feats_by_split = {
-                            s: {f: np.asarray(npz[f"{s}_{f}"], dtype=np.float32) for f in features}
-                            for s in SPLITS
-                        }
-                        return class_names, feats_by_split, labels_by_split
-                    cached_payload = {k: npz[k].copy() for k in npz.files}
-        except (OSError, zipfile.BadZipFile, EOFError, ValueError):
-            cached_payload = {}
-
-    missing = tuple(
-        f for f in features if not all(f"{s}_{f}" in cached_payload for s in SPLITS)
+    feats_by_split = load_or_extract_cached(
+        class_names,
+        splits,
+        feature_names=feature_names,
+        cache_path=cache_path,
+        use_clahe=use_clahe,
+        use_segment=use_segment,
+        n_jobs=n_jobs,
+        extract_fn=extract_split_features,
     )
-    if missing:
-        cached_payload["class_names"] = np.asarray(class_names)
-        cached_payload["use_clahe"] = np.asarray(bool(use_clahe))
-        cached_payload["use_segment"] = np.asarray(bool(use_segment))
-        for split_name in SPLITS:
-            paths, labels = splits[split_name]
-            cached_payload[f"y_{split_name}"] = labels
-            cached_payload[f"paths_{split_name}"] = split_paths[split_name]
-            extracted = extract_split_features(
-                paths,
-                feature_names=missing,
-                use_clahe=use_clahe,
-                use_segment=use_segment,
-                n_jobs=n_jobs,
-                desc=f"{split_name.capitalize()} ({','.join(missing)})",
-            )
-            for feat_name in missing:
-                cached_payload[f"{split_name}_{feat_name}"] = extracted[feat_name]
-
-        if cache_file is not None:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
-            try:
-                # Mở file handle trực tiếp để np.savez không tự nối thêm đuôi .npz.
-                with open(tmp_path, "wb") as f:
-                    np.savez(f, **cached_payload)
-                os.replace(tmp_path, cache_file)
-            except BaseException:
-                tmp_path.unlink(missing_ok=True)
-                raise
-
-    feats_by_split = {
-        s: {f: np.asarray(cached_payload[f"{s}_{f}"], dtype=np.float32) for f in features}
-        for s in SPLITS
-    }
+    labels_by_split = {s: splits[s][1] for s in SPLITS}
     return class_names, feats_by_split, labels_by_split
 
 
