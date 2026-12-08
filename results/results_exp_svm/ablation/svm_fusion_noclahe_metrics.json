@@ -1,0 +1,29 @@
+{
+  "classifier": "svm",
+  "feature": "fusion",
+  "n_features": 1849,
+  "segment": true,
+  "clahe": false,
+  "pca": null,
+  "train_seconds": 83.5,
+  "infer_ms_per_image": 16.209,
+  "C": 5.0,
+  "gamma": 1.0,
+  "class_weight": "balanced",
+  "scaler": null,
+  "val_f1_macro": 0.9257,
+  "trials": [
+    {
+      "C": 5.0,
+      "gamma": 1.0,
+      "class_weight": "balanced",
+      "val_f1_macro": 0.9256725357864832
+    }
+  ],
+  "model": "svm_fusion_noclahe",
+  "accuracy": 0.9403803950256036,
+  "precision_macro": 0.9287348071990161,
+  "recall_macro": 0.9175086606486685,
+  "f1_macro": 0.9226202570830828,
+  "f1_weighted": 0.9398205118261959
+}

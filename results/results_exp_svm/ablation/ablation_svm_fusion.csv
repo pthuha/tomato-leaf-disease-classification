@@ -1,0 +1,5 @@
+config,clahe,segment,val_f1_macro,test_accuracy,test_f1_macro,train_seconds,infer_ms_per_image,delta_acc_vs_raw,delta_f1_vs_raw
+1. Raw (Gốc),False,False,0.9616,0.9707,0.9639,56.11,13.009,0.0,0.0
+2. Chỉ CLAHE,True,False,0.9529,0.9557,0.9464,57.27,13.334,-0.015,-0.0175
+3. Chỉ Tách nền,False,True,0.9257,0.9404,0.9226,83.5,16.209,-0.0303,-0.0413
+4. CLAHE + Tách nền,True,True,0.9211,0.9349,0.9156,80.32,15.718,-0.0358,-0.0483

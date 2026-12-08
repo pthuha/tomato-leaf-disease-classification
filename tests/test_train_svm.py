@@ -545,5 +545,59 @@ class TestTrainSVM(unittest.TestCase):
             train_svm._parse_class_weight("other")
 
 
+class TestExpSVMNotebook(unittest.TestCase):
+    def test_exp_svm_notebook_valid_json_and_syntax(self):
+        import json
+        import re
+
+        nb_path = ROOT / "notebooks" / "exp_svm.ipynb"
+        raw = nb_path.read_text(encoding="utf-8")
+        for pat in (
+            r"ghp_[A-Za-z0-9_]{6,}",
+            r"github_pat_[A-Za-z0-9_]{6,}",
+            r"gho_[A-Za-z0-9_]{6,}",
+            r"ghu_[A-Za-z0-9_]{6,}",
+        ):
+            self.assertIsNone(re.search(pat, raw))
+
+        nb = json.loads(raw)
+        self.assertEqual(nb.get("nbformat"), 4)
+        ids = [c.get("id") for c in nb["cells"]]
+        self.assertTrue(all(isinstance(cid, str) and cid for cid in ids))
+        self.assertEqual(len(ids), len(set(ids)))
+
+        code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+        self.assertGreaterEqual(len(code_cells), 10)
+        for i, cell in enumerate(code_cells):
+            for out in cell.get("outputs", []):
+                self.assertNotEqual(out.get("output_type"), "error")
+            lines = "".join(cell["source"]).splitlines()
+            clean_lines = []
+            skip_cont = False
+            for line in lines:
+                stripped = line.lstrip()
+                indent = line[: len(line) - len(stripped)]
+                if skip_cont:
+                    skip_cont = line.rstrip().endswith("\\")
+                    continue
+                if stripped.startswith(("%", "!")):
+                    skip_cont = line.rstrip().endswith("\\")
+                    clean_lines.append(f"{indent}pass")
+                    continue
+                clean_lines.append(line)
+            compile("\n".join(clean_lines), f"{nb_path.name}#cell{i}", "exec")
+
+        all_code = "\n".join("".join(c["source"]) for c in code_cells)
+        self.assertIn('W2_RESULTS_PATH = f"{PROJECT_PATH}/results"', all_code)
+        self.assertIn('RESULTS_PATH = f"{PROJECT_PATH}/results/results_exp_svm"', all_code)
+        self.assertIn('Path(W2_RESULTS_PATH) / f"svm_{feat}_metrics.json"', all_code)
+        self.assertNotIn("svm-cell-04", ids)
+        self.assertNotIn("svm-cell-05", ids)
+        self.assertNotIn('os.listdir("/kaggle/input")', all_code)
+        self.assertNotIn("%cd /kaggle/working/", all_code)
+        for dead in ("shutil", "EXP_FIG_PATH", "BRANCH", "short_names", "metrics_fus"):
+            self.assertNotIn(dead, all_code)
+
+
 if __name__ == "__main__":
     unittest.main()
