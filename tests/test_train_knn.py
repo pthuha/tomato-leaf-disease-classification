@@ -396,6 +396,43 @@ class TestTrainKNN(unittest.TestCase):
         self.assertEqual(train_knn._pca_tag(95), "pca95d")
         self.assertEqual(train_knn._pca_tag(0.995), "pca99p5")
 
+    def test_main_default_cache_separates_ablation_flags(self):
+        import numpy as np
+        import train_knn
+
+        seen_caches = []
+        dummy_feats = {s: {"hsv": np.zeros((2, 4), dtype=np.float32)} for s in ("train", "val", "test")}
+        dummy_labels = {s: np.array([0, 1], dtype=np.int64) for s in ("train", "val", "test")}
+
+        def fake_load(**kw):
+            seen_caches.append(kw["cache_path"])
+            return ["A", "B"], dummy_feats, dummy_labels
+
+        dummy_rec = {
+            "model": "knn_hsv", "accuracy": 1.0, "f1_macro": 1.0,
+            "infer_ms_per_image": 0.1, "best_params": {},
+        }
+        with patch.object(train_knn, "load_or_extract_features", side_effect=fake_load), \
+             patch.object(train_knn, "train_and_evaluate_feature", return_value=dummy_rec):
+            for argv in (
+                ["train_knn.py", "--features", "hsv"],
+                ["train_knn.py", "--features", "hsv", "--no-clahe"],
+                ["train_knn.py", "--features", "hsv", "--no-segment"],
+                ["train_knn.py", "--features", "hsv", "--no-cache"],
+            ):
+                with patch.object(sys, "argv", argv):
+                    train_knn.main()
+
+        self.assertEqual(
+            seen_caches,
+            [
+                Path("data/features_clahe1_seg1.npz"),
+                Path("data/features_clahe0_seg1.npz"),
+                Path("data/features_clahe1_seg0.npz"),
+                None,
+            ],
+        )
+
 
 class TestExpKNNNotebook(unittest.TestCase):
     def test_exp_knn_notebook_valid_json_and_syntax(self):

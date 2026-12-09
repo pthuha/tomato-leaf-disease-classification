@@ -121,6 +121,20 @@ class TestTrainRF(unittest.TestCase):
         self.assertEqual(len(trials), 16)
         self.assertIn("max_features", best)
 
+        # Kiểm tra chọn best trên val_f1 chưa làm tròn (chênh ở chữ số thập phân thứ 5).
+        with patch.object(train_rf, "f1_score", side_effect=[0.80001, 0.80004]):
+            best_raw, raw_trials = train_rf.tune_rf(
+                X_tr, y_tr, X_va, y_va,
+                n_estimators_list=(5, 10),
+                max_depth_list=(None,),
+                min_samples_leaf_list=(1,),
+                class_weight_list=(None,),
+                max_features_list=("sqrt",),
+                n_jobs=1,
+            )
+        self.assertEqual(best_raw["n_estimators"], 10)
+        self.assertEqual([t["val_f1_macro"] for t in raw_trials], [0.8, 0.8])
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(

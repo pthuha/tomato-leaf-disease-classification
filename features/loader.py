@@ -15,6 +15,13 @@ BASE_FEATURES = ("hsv", "lbp", "hog")
 SPLITS = ("train", "val", "test")
 
 
+def cache_file_path(
+    cache_dir: str | Path, use_clahe: bool = True, use_segment: bool = True
+) -> Path:
+    """Tên file cache .npz gắn cờ clahe/segment để ablation không ghi đè baseline."""
+    return Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
+
+
 def load_split_paths(
     data_dir: str | Path,
 ) -> tuple[list[str], dict[str, tuple[list[Path], np.ndarray]]]:

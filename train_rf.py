@@ -13,6 +13,7 @@ from sklearn.metrics import f1_score
 import evaluate
 from features.loader import (
     VALID_FEATURES,
+    cache_file_path,
     extract_split_features,
     load_or_extract_cached,
     load_split_paths,
@@ -99,6 +100,8 @@ def tune_rf(
         raise ValueError(f"class_weight không hợp lệ trong lưới: {cw_list}")
 
     trials: list[dict] = []
+    best_f1 = -1.0
+    best_params: dict | None = None
     for n_est in est_list:
         for depth in depth_list:
             for min_leaf in leaf_list:
@@ -121,19 +124,19 @@ def tune_rf(
                             f"[{run_name}] n_est={n_est}, depth={depth}, leaf={min_leaf}, "
                             f"cw={cw}, max_feat={mf} -> val F1-macro={val_f1:.4f}"
                         )
-                        trials.append(
-                            {
-                                "n_estimators": n_est,
-                                "max_depth": depth,
-                                "min_samples_leaf": min_leaf,
-                                "class_weight": cw,
-                                "max_features": mf,
-                                "val_f1_macro": round(val_f1, 4),
-                            }
-                        )
+                        params = {
+                            "n_estimators": n_est,
+                            "max_depth": depth,
+                            "min_samples_leaf": min_leaf,
+                            "class_weight": cw,
+                            "max_features": mf,
+                        }
+                        trials.append({**params, "val_f1_macro": round(val_f1, 4)})
+                        if val_f1 > best_f1:
+                            best_f1 = val_f1
+                            best_params = params
 
-    best_trial = max(trials, key=lambda r: r["val_f1_macro"])
-    best_params = {k: best_trial[k] for k in best_trial if k != "val_f1_macro"}
+    assert best_params is not None
     return best_params, trials
 
 
@@ -282,7 +285,7 @@ def run_training(
         raise ValueError(f"class_weight không hợp lệ: {class_weight!r}")
 
     class_names, splits = load_split_paths(data_dir)
-    cache_path = Path(cache_dir) / "features_clahe1_seg1.npz" if cache_dir is not None else None
+    cache_path = cache_file_path(cache_dir, True, True) if cache_dir is not None else None
     feat_by_split = load_or_extract_cached(
         class_names,
         splits,

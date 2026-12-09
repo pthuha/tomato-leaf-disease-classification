@@ -14,6 +14,7 @@ import evaluate
 from features.loader import (
     SPLITS,
     VALID_FEATURES,
+    cache_file_path,
     extract_split_features,
     load_or_extract_cached,
     load_split_paths,
@@ -311,7 +312,7 @@ def main() -> None:
         description="Huấn luyện và đánh giá KNN trên 4 bộ đặc trưng HSV, LBP, HOG, Fusion."
     )
     parser.add_argument("--data-dir", type=Path, default=Path("data/tomato_split"))
-    parser.add_argument("--cache", type=Path, default=Path("data/features_cache.npz"))
+    parser.add_argument("--cache", type=Path, default=None)
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument(
         "--features",
@@ -330,7 +331,12 @@ def main() -> None:
 
     use_clahe = not args.no_clahe
     use_segment = not args.no_segment
-    cache_path = None if args.no_cache else args.cache
+    if args.no_cache:
+        cache_path = None
+    elif args.cache is not None:
+        cache_path = args.cache
+    else:
+        cache_path = cache_file_path("data", use_clahe=use_clahe, use_segment=use_segment)
 
     class_names, feats_by_split, labels_by_split = load_or_extract_features(
         data_dir=args.data_dir,

@@ -16,6 +16,7 @@ import evaluate
 from features.loader import (
     SPLITS,
     VALID_FEATURES,
+    cache_file_path,
     extract_split_features,
     load_or_extract_cached,
     load_split_paths,
@@ -58,7 +59,7 @@ def load_or_extract_splits(
 ) -> dict[str, dict[str, np.ndarray]]:
     """Đọc từ cache .npz (nếu khớp nhãn/lớp) hoặc trích đặc trưng 1 lần mỗi split."""
     cache_path = (
-        Path(cache_dir) / f"features_clahe{int(use_clahe)}_seg{int(use_segment)}.npz"
+        cache_file_path(cache_dir, use_clahe=use_clahe, use_segment=use_segment)
         if cache_dir is not None
         else None
     )
