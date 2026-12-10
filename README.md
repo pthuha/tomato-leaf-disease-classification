@@ -46,6 +46,8 @@ Nhóm gồm **3 thành viên**, tách biệt hẳn file và nhánh Git: mỗi ng
 tomato-leaf-disease-classification/
 ├── split_data.py              # [Có sẵn] Lọc 10 lớp Tomato và chia train/val/test (70/15/15)
 ├── evaluate.py                # [Có sẵn] Tính metric, vẽ confusion matrix và tổng hợp bảng/biểu đồ so sánh
+├── app.py                     # Demo Streamlit so sánh SVM / RF / KNN và trực quan hóa tiền xử lý
+├── demo_samples/              # Ảnh lá mẫu từ tập test để chạy demo nhanh
 ├── requirements.txt           # [Có sẵn] Danh sách thư viện (thuần CPU, không cần TensorFlow)
 ├── notebooks/
 │   ├── split_data.ipynb       # [Có sẵn] Notebook chia dữ liệu & đóng gói Kaggle Dataset
@@ -75,6 +77,11 @@ python -m unittest discover -s tests -v
 
 # 4. Sau khi 3 thành viên đẩy đủ results/*_metrics.json, tổng hợp bảng & biểu đồ so sánh
 python evaluate.py --results-dir results
+
+# 5. Chạy demo Streamlit (chọn ảnh mẫu trong demo_samples/ hoặc tải ảnh mới, so sánh SVM/RF/KNN)
+# Lưu ý: tạo trước ít nhất 1 checkpoint .joblib trong models/, ví dụ SVM + Fusion tốt nhất:
+# python train_svm.py --data-dir <tomato_split> --features fusion --c-values 5.0 --gamma-values 1.0 --class-weights balanced
+streamlit run app.py
 ```
 
 ---
