@@ -7,6 +7,9 @@ tomato_split/
 *.JPG
 *.JPEG
 !results/**/*.png
+!demo_samples/*.jpg
+!demo_samples/*.jpeg
+!demo_samples/*.png
 
 # Trained weights
 models/
